@@ -1,0 +1,127 @@
+================================================================================
+FUGLU COLLECTION — 02. CLOUDFLARE CONFIGURATION GUIDE
+(Cloudflare Pages Frontend + Cloudflare Workers AI & CAPI + Custom Domain)
+================================================================================
+
+Architecture Split:
+1. Cloudflare Pages hosts the built React + Vite SPA (`npm run build` -> `dist/`).
+2. Cloudflare Workers hosts the secure backend API routes:
+   - GET  /api/storefront            (Edge-cached public catalog & CMS settings)
+   - POST /api/storefront/purge      (Admin cache purge after catalog/CMS updates)
+   - POST /api/orders/place          (Server-authoritative checkout & atomic RPC)
+   - POST /api/orders/track          (Phone-verified public order tracking)
+   - POST /api/promo/validate        (Server-side promo code validation)
+   - POST /api/support/ticket        (Server-validated support ticket creation)
+   - GET  /api/admin/orders|customers|tickets|analytics-report (Admin RBAC paginated/SQL APIs)
+   - POST /api/agent-a               (Admin Gemini CMS & catalog AI)
+   - POST /api/agent-b               (Public 24/7 customer service AI)
+   - POST /api/tracking/meta-capi    (Server-side Meta Conversions API relay)
+   - POST /api/analytics/track & GET /api/analytics/summary
+   - POST /api/telemetry/client-error
+   - GET  /api/health                (Diagnostic health endpoint)
+
+--------------------------------------------------------------------------------
+STEP 1: DEPLOY CLOUDFLARE PAGES (FRONTEND STOREFRONT)
+--------------------------------------------------------------------------------
+1. Push your cleaned codebase to a private GitHub repository.
+   (Double check `.env` is NOT committed; `.gitignore` already excludes `.env*`).
+2. Log in to https://dash.cloudflare.com -> Select "Workers & Pages" -> "Create" -> "Pages" -> "Connect to Git".
+3. Select your Fuglu Collection repository and configure Build Settings:
+   - Framework preset: Vite
+   - Build command:    npm run build
+   - Build output dir: dist
+4. Under "Environment variables":
+   - Production (Pages Production environment):
+     - VITE_SUPABASE_URL         = https://<YOUR-PROJECT-REF>.supabase.co
+     - VITE_SUPABASE_ANON_KEY    = <YOUR_SUPABASE_ANON_KEY>
+     - VITE_ENVIRONMENT          = production
+     - VITE_ENABLE_MOCK_FALLBACK = false
+     - VITE_TURNSTILE_SITE_KEY   = <YOUR_CLOUDFLARE_TURNSTILE_SITE_KEY>
+     - VITE_META_PIXEL_ID        = <YOUR_META_PIXEL_ID>        (optional; can also be managed in Admin CMS)
+     - VITE_GTM_CONTAINER_ID     = <YOUR_GTM_CONTAINER_ID>    (optional; e.g. GTM-XXXXXXX)
+   - Preview (Pages Preview environment — optional Demo Customer / Demo Admin testing on *.pages.dev):
+     - VITE_ENVIRONMENT            = preview
+     - VITE_ENABLE_MOCK_FALLBACK   = true   (set to false to test live Supabase Auth/DB in Preview)
+     - VITE_APPROVED_PREVIEW_HOSTS = <optional comma-separated custom preview hosts; never includes fuglucollection.com>
+     - Note: Production hostnames (fuglucollection.com / www.fuglucollection.com) are ALWAYS rejected from mock mode regardless of flags.
+5. Note on SPA Routing & Caching: `public/_redirects` (`/* /index.html 200`) and `public/_headers` (CDN cache control + security headers) are included.
+6. Click "Save and Deploy".
+
+--------------------------------------------------------------------------------
+STEP 2: DEPLOY CLOUDFLARE WORKER (BACKEND AI & META CAPI API)
+--------------------------------------------------------------------------------
+1. Install Wrangler CLI locally (if not already installed):
+   npm install -g wrangler
+   wrangler login
+
+2. Review `wrangler.toml` in the project root:
+   - `name = "fuglu-collection-worker"`
+   - `main = "workers/index.ts"`
+   - `ENVIRONMENT = "production"` and `ENABLE_MOCK_FALLBACK = "false"`
+   - Update `[vars] ALLOWED_ORIGIN` to your live production domain (e.g., "https://fuglucollection.com").
+
+3. Set all confidential server secrets in Cloudflare Workers (NEVER in wrangler.toml):
+   Run these commands from the project root and paste each secret when prompted:
+   - wrangler secret put SUPABASE_URL
+     (Paste: https://<YOUR-PROJECT-REF>.supabase.co)
+   - wrangler secret put SUPABASE_ANON_KEY
+     (Paste your Supabase anon public key)
+   - wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+     (Paste your Supabase service_role key — required for checkout, tracking, analytics & tickets)
+   - wrangler secret put GEMINI_API_KEY
+     (Paste your Google AI Studio Gemini API key from https://aistudio.google.com/apikey)
+   - wrangler secret put META_PIXEL_ID
+     (Paste your Meta Dataset / Pixel ID)
+   - wrangler secret put META_CAPI_ACCESS_TOKEN
+     (Paste your Meta Conversions API system token)
+   - wrangler secret put TURNSTILE_SECRET_KEY
+     (REQUIRED in production — verifies Cloudflare Turnstile tokens on /api/orders/place and /api/support/ticket; fail-closed if missing)
+   - Optional while verifying Meta Events Manager Test Events tool:
+     wrangler secret put META_TEST_EVENT_CODE
+
+4. Cloudflare Native Rate Limiting Binding (`RATE_LIMITER`):
+   - `wrangler.toml` pre-configures a native Rate Limiting binding:
+     [[ratelimits]]
+     name = "RATE_LIMITER"
+     namespace_id = "1001"
+     [ratelimits.simple]
+     limit = 120
+     period = 60
+   - Namespace ID: "1001" must be a unique positive integer within your Cloudflare account. If 1001 is already in use by another worker in your account, change it to any unused integer (e.g. 1002, 1003).
+   - Weighted Per-Route Limits: All 10 rate-limited worker routes share this single 120-unit/60s binding using isolated keys (`<bucket>:<client-ip>`) and weighted requests (`delta = Math.ceil(120 / routeLimit)`).
+     For example:
+     - /api/orders/place (limit 15) consumes delta = 8
+     - /api/orders/track (limit 30) consumes delta = 4
+     - /api/support/ticket (limit 10) consumes delta = 12
+     - /api/analytics/track (limit 120) consumes delta = 1
+   - Approximate Edge Regional Behavior: Cloudflare rate limit counters are computed and enforced per edge PoP/data-center location (regional approximation), providing low-latency distributed protection without cross-continental lock contention. (If strict centralized global state is ever required in the future, Cloudflare Durable Objects can be considered).
+   - Production Fail-Closed Policy: In production (`ENVIRONMENT = "production"`), if the `RATE_LIMITER` binding is missing or throws an internal edge error, the worker strictly fails closed with HTTP 503 and Retry-After headers to prevent rate limit bypasses.
+   - Dashboard Verification: After running `npx wrangler deploy`, navigate to Cloudflare Dashboard -> Workers & Pages -> fuglu-collection-worker -> Settings -> Bindings -> Rate Limiting, and verify that `RATE_LIMITER` is active with namespace 1001.
+
+5. Ensure mock fallback is disabled in production (`ENVIRONMENT = "production"` and `ENABLE_MOCK_FALLBACK = "false"`).
+
+6. Deploy the Worker:
+   npx wrangler deploy
+
+--------------------------------------------------------------------------------
+STEP 3: ROUTE `/api/*` TO YOUR WORKER UNDER YOUR CUSTOM DOMAIN
+--------------------------------------------------------------------------------
+1. Add your custom domain (e.g., `fuglucollection.com` and `www.fuglucollection.com`) in Cloudflare DNS and connect it to your Cloudflare Pages project under "Custom domains".
+2. Connect `/api/*` on that same domain to `fuglu-collection-worker`:
+   - In Cloudflare Dashboard -> Select your domain -> "Workers Routes" -> "Add route":
+     - Route:  fuglucollection.com/api/*
+     - Worker: fuglu-collection-worker
+   - Add a second route if using `www`:
+     - Route:  www.fuglucollection.com/api/*
+     - Worker: fuglu-collection-worker
+   (Because Pages and Workers share the same origin, `/api/*` requests never suffer third-party CORS issues!)
+
+--------------------------------------------------------------------------------
+STEP 4: RECOMMENDED CLOUDFLARE SECURITY & PERFORMANCE SETTINGS
+--------------------------------------------------------------------------------
+1. SSL/TLS -> Overview -> Set encryption mode to: Full (strict).
+2. SSL/TLS -> Edge Certificates -> Enable "Always Use HTTPS" and "Automatic HTTPS Rewrites".
+3. Security -> Bots -> Enable "Bot Fight Mode" (Free tier) to protect `/api/agent-b` from automated spam.
+4. Security -> WAF / Rate Limiting Rules (optional free rule): Add a rate limit rule on `URI Path starts with /api/` (e.g., 60 requests per minute per IP) to complement the Worker's built-in rate limiter.
+5. Caching -> Configuration -> Enable Brotli compression (default ON).
+================================================================================

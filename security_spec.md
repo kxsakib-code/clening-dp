@@ -1,0 +1,34 @@
+# Fuglu Collection — Supabase RLS, Worker Auth & Security Specification
+
+## 1. Zero-Trust Data & RBAC Invariants
+
+1. **Row-Level Security Enabled Everywhere:** All 10 public schema tables (`admins`, `categories`, `products`, `product_stock`, `promo_pages`, `orders`, `order_tracking`, `customers`, `support_tickets`, `site_settings`) enable PostgreSQL Row-Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`).
+2. **Server-Verified Admin RBAC (`public.is_fuglu_admin()`):**
+   - Admin identity NEVER relies on client-supplied flags, localStorage roles, or unverified email claims.
+   - `public.is_fuglu_admin()` runs as `SECURITY DEFINER` (`SET search_path = public, auth`) and returns `true` only if `auth.uid()` exists in `public.admins` OR matches the verified bootstrap owner email (`kawam.zahin@gmail.com` with `email_confirmed_at IS NOT NULL`).
+   - Cloudflare Worker route `/api/agent-a` independently validates the Bearer Supabase JWT against Supabase Auth (`GET /auth/v1/user`) and confirms admin RBAC before invoking Gemini or writing via Supabase PostgREST.
+3. **Catalog & Price Integrity:** Only `public.is_fuglu_admin()` may `INSERT`, `UPDATE`, or `DELETE` `categories`, `products`, `product_stock`, `promo_pages`, or `site_settings`. Shoppers cannot tamper with prices, discounts, SKUs, or categories.
+4. **Atomic Checkout & Stock Integrity (`place_order_atomic`):**
+   - Shoppers cannot `INSERT` directly into `orders` or arbitrarily modify `product_stock` via REST.
+   - Checkout invokes `supabase.rpc('place_order_atomic', ...)`, a `SECURITY DEFINER` PL/pgSQL transaction that validates item quantities (`1..20`), locks `product_stock` rows `FOR UPDATE`, rejects insufficient stock (`stock < qty`), decrements stock, syncs `products.variants`, and inserts both `orders` and PII-free `order_tracking` atomically.
+5. **Strict PII & Admin Integration Isolation:**
+   - `customers` rows are readable/updatable only by `auth.uid() = uid` or `public.is_fuglu_admin()`.
+   - `orders` rows are readable only by `auth.uid() = customer_uid` or `public.is_fuglu_admin()`.
+   - `site_settings` restricts `key = 'admin_integrations'` exclusively to `public.is_fuglu_admin()`, while public storefront reads only `key = 'public'`.
+   - Public order tracking (`/track`) reads strictly from PII-free `order_tracking`.
+6. **Core Category Protection:** The three foundational categories (`cat-unstitched`, `cat-footwear`, `cat-cosmetics`, `is_core = true`) are protected against deletion via `DELETE` RLS policy (`public.is_fuglu_admin() AND is_core = false`).
+7. **Media Storage Security (`fuglu-media`):** Public CDN read for published storefront assets, while object uploads, overwrites, and deletions are permitted strictly for `public.is_fuglu_admin()` with client-side MIME (`image/jpeg|png|webp|svg+xml|gif`) and `< 5MB` validation.
+8. **Secret Management:**
+   - `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_GTM_CONTAINER_ID`, and `VITE_META_PIXEL_ID` are the only browser-facing configuration variables.
+   - `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, and `META_CAPI_ACCESS_TOKEN` are strictly Worker/server-only secrets (never bundled in `src/`, never committed to git).
+
+## 2. Attack Mitigations Matrix
+
+1. **Privilege Escalation via Client Profile (`customers`):** User attempts to supply `{ role: "admin" }` or update another user's `uid`. -> Blocked because `customers` schema has no `role` column and RLS enforces `auth.uid() = uid` on `INSERT`/`UPDATE`.
+2. **Unverified Admin Email Spoofing:** Unconfirmed user registers `kawam.zahin@gmail.com` without verifying email. -> Blocked by `email_confirmed_at IS NOT NULL` check in `public.is_fuglu_admin()` and `emailVerified` checks in `supabaseClient.ts` / `workers/supabaseAuth.ts`.
+3. **Price or Status Tampering at Checkout (`orders`):** Shopper posts `{ total_bdt: 1, status: "delivered" }` directly to REST `orders`. -> Blocked by `orders` INSERT policy (`false` for non-admin direct REST) and `place_order_atomic` forcing `status = 'pending'`.
+4. **Concurrent Stock Race / Stock Inflation (`product_stock`):** Two buyers simultaneously order the last item, or an attacker posts `{ stock: 99999 }`. -> Concurrent requests serialize on `SELECT ... FOR UPDATE` in `place_order_atomic`; direct REST `product_stock` updates require `public.is_fuglu_admin()`.
+5. **Cross-User Order Snooping (`orders`):** Customer A requests Customer B's orders. -> Blocked by `orders` SELECT policy `auth.uid() = customer_uid OR public.is_fuglu_admin()`.
+6. **Admin Secrets Leakage (`site_settings`):** Unauthenticated user queries `site_settings?key=eq.admin_integrations`. -> Blocked by `key = 'public' OR public.is_fuglu_admin()`.
+7. **Meta CAPI PII Exposure & Duplicate Counting:** Browser sends raw phone/email or Pixel + CAPI double-count conversions. -> Worker `metaCapi.ts` SHA-256 hashes PII (`em`, `ph`, `external_id`) server-side and forwards identical `event_id` generated by `src/lib/metaTracking.ts`.
+8. **Core Category Accidental Deletion:** Admin clicks delete on `cat-unstitched`. -> Blocked in both UI and PostgreSQL `DELETE` RLS (`is_core = false`).

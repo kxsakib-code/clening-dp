@@ -1,0 +1,56 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dp-studio-store-front",
+  "main": "workers/index.ts",
+  "compatibility_date": "2024-09-23",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/*",
+      "!/assets/*",
+      "!/src/assets/*",
+      "!/*.js",
+      "!/*.mjs",
+      "!/*.css",
+      "!/*.jpg",
+      "!/*.jpeg",
+      "!/*.png",
+      "!/*.webp",
+      "!/*.gif",
+      "!/*.avif",
+      "!/*.svg",
+      "!/*.ico",
+      "!/*.woff",
+      "!/*.woff2",
+      "!/*.ttf",
+      "!/*.eot",
+      "!/*.map"
+    ]
+  },
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "production",
+    "ENABLE_MOCK_FALLBACK": "false",
+    "APP_URL": "https://dpfashion.com",
+    "ALLOWED_ORIGINS": "https://dpfashion.com,https://www.dpfashion.com",
+    "STAGING_HOSTNAMES": "",
+    "EMAIL_FROM": "no-reply@mail.trisutro.bond",
+    "EMAIL_SENDER_NAME": "DP Fashion",
+    "SUPABASE_URL": "https://tyeebvrgypbjcuivyezz.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_fXeib1YdArzr5DjEOXwtmw_jFrdJJzq"
+  }
+}

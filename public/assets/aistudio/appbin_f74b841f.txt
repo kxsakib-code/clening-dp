@@ -1,0 +1,2698 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import {
+  ArrowRight,
+  ArrowUpDown,
+  ChevronRight,
+  Eye,
+  Heart,
+  Menu,
+  Search,
+  ShoppingBag,
+  SlidersHorizontal,
+  Sparkles,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import { MediaImage } from './components/MediaImage';
+import {
+  ATELIER_EASE,
+  BrandLogoMark,
+  ParallaxAtelierFrame,
+  SectionReveal,
+  StaggerGroup,
+  StaggerItem,
+  TiltShowcaseCard,
+} from './components/MotionPrimitives';
+import {
+  formatBDT,
+  formatCartItemKey,
+  getDescendantCategoryIds,
+  getImagesForProductColor,
+  getProductColorOptions,
+  getTotalProductStock,
+  isColorInStock,
+  isCosmeticsCategory,
+  isValidPublicHttpUrl,
+  type CartItem,
+  type Category,
+  type CustomerPublic,
+  type Language,
+  type Order,
+  type Product,
+  type PromoPage,
+  type SiteCMSConfig,
+  type TrackingConfig,
+} from './lib/commerce';
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_CMS,
+  DEFAULT_PRODUCTS,
+  DEFAULT_PROMO_PAGES,
+  DEFAULT_TRACKING,
+} from './lib/defaultSeed';
+import {
+  signOutSupabase,
+  supabase,
+  toAppAuthUser,
+  type AppAuthUser,
+} from './lib/supabaseClient';
+import {
+  checkIsAdmin,
+  ensureAdminRecordAndSeed,
+  fetchCustomerOrders,
+  isLocalMockModeEnabled,
+  mergeCustomerWishlistOnLogin,
+  recordFirstPartyAnalyticsEvent,
+  saveCustomerWishlist,
+  subscribePublicStorefront,
+  upsertCustomerProfile,
+} from './lib/supabaseService';
+// TODO: REMOVE BEFORE PRODUCTION
+import {
+  getMockSessionUser,
+  getMockState,
+  setMockSessionRole,
+  subscribeMockSession,
+} from './lib/mockStore';
+
+const AIConciergeWidget = lazy(() =>
+  import('./components/AIConciergeWidget').then((m) => ({ default: m.AIConciergeWidget }))
+);
+const AdminPortal = lazy(() =>
+  import('./components/AdminPortal').then((m) => ({ default: m.AdminPortal }))
+);
+const CartDrawer = lazy(() =>
+  import('./components/CartDrawer').then((m) => ({ default: m.CartDrawer }))
+);
+const CheckoutModal = lazy(() =>
+  import('./components/CheckoutModal').then((m) => ({ default: m.CheckoutModal }))
+);
+const CustomerPortal = lazy(() =>
+  import('./components/CustomerPortal').then((m) => ({ default: m.CustomerPortal }))
+);
+const PromoLandingView = lazy(() =>
+  import('./components/InfoPages').then((m) => ({ default: m.PromoLandingView }))
+);
+const StaticInfoPages = lazy(() =>
+  import('./components/InfoPages').then((m) => ({ default: m.StaticInfoPages }))
+);
+const ProductDetailModal = lazy(() =>
+  import('./components/ProductDetailModal').then((m) => ({ default: m.ProductDetailModal }))
+);
+import { t } from './lib/i18n';
+import {
+  getTrackingConsent,
+  initClientTrackingScripts,
+  setTrackingConsent,
+  trackStoreEvent,
+  type TrackingConsentMode,
+} from './lib/metaTracking';
+import { buildJsonLdGraphs, buildRouteSeo, type SeoRoute } from './lib/seo';
+
+type ActiveRoute =
+  | 'home'
+  | 'shop'
+  | 'promo'
+  | 'wishlist'
+  | 'about'
+  | 'faq'
+  | 'contact'
+  | 'shipping'
+  | 'returns'
+  | 'privacy'
+  | 'terms'
+  | 'track'
+  | 'account'
+  | 'admin'
+  | 'not_found';
+
+type SortOption = 'featured' | 'newest' | 'price_asc' | 'price_desc';
+
+const CART_STORAGE_KEY = 'fuglu_bag_v1';
+const WISHLIST_STORAGE_KEY = 'fuglu_wishlist_v1';
+const VISITOR_ID_KEY = 'fuglu_visitor_v1';
+const SESSION_ID_KEY = 'fuglu_session_v1';
+
+const ROUTE_PATHS: Record<Exclude<ActiveRoute, 'not_found'>, string> = {
+  home: '/',
+  shop: '/shop',
+  promo: '/promo',
+  wishlist: '/wishlist',
+  track: '/track',
+  about: '/about',
+  faq: '/faq',
+  contact: '/contact',
+  shipping: '/shipping',
+  returns: '/returns',
+  privacy: '/privacy',
+  terms: '/terms',
+  account: '/account',
+  admin: '/admin',
+};
+
+function parsePathname(pathname: string): {
+  route: ActiveRoute;
+  productSlug?: string;
+  categorySlug?: string;
+} {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean.startsWith('/product/')) {
+    return { route: 'shop', productSlug: decodeURIComponent(clean.slice('/product/'.length)) };
+  }
+  if (clean.startsWith('/category/')) {
+    return { route: 'shop', categorySlug: decodeURIComponent(clean.slice('/category/'.length)) };
+  }
+  if (clean === '/promo' || clean.startsWith('/promo/')) {
+    return { route: 'promo' };
+  }
+  if (clean === '/admin/login') {
+    return { route: 'admin' };
+  }
+  const match = (Object.entries(ROUTE_PATHS) as [ActiveRoute, string][]).find(
+    ([, p]) => p === clean
+  );
+  return { route: match ? match[0] : 'not_found' };
+}
+
+function getOrCreateAnalyticsIds(): { visitorId: string; sessionId: string; isNewSession: boolean } {
+  let visitorId = `vis-${Math.random().toString(36).slice(2, 10)}`;
+  let sessionId = `ses-${Math.random().toString(36).slice(2, 10)}`;
+  let isNewSession = false;
+
+  try {
+    const existingVid = localStorage.getItem(VISITOR_ID_KEY);
+    if (existingVid) {
+      visitorId = existingVid;
+    } else {
+      localStorage.setItem(VISITOR_ID_KEY, visitorId);
+    }
+    const existingSid = sessionStorage.getItem(SESSION_ID_KEY);
+    if (existingSid) {
+      sessionId = existingSid;
+    } else {
+      sessionStorage.setItem(SESSION_ID_KEY, sessionId);
+      isNewSession = true;
+    }
+  } catch {
+    isNewSession = true;
+  }
+
+  return { visitorId, sessionId, isNewSession };
+}
+
+function readGuestWishlist(): string[] {
+  try {
+    const raw = localStorage.getItem(WISHLIST_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function App() {
+  const [lang, setLang] = useState<Language>('bn');
+  const [route, setRoute] = useState<ActiveRoute>(() => parsePathname(window.location.pathname).route);
+  const [pendingProductSlug, setPendingProductSlug] = useState<string | undefined>(
+    () => parsePathname(window.location.pathname).productSlug
+  );
+  const [pendingCategorySlug, setPendingCategorySlug] = useState<string | undefined>(
+    () => parsePathname(window.location.pathname).categorySlug
+  );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showAnnouncement, setShowAnnouncement] = useState(true);
+
+  // Storefront Data (Seed defaults immediately visible; Supabase Realtime takes over live)
+  const [cms, setCms] = useState<SiteCMSConfig>(DEFAULT_CMS);
+  const [trackingConfig, setTrackingConfig] = useState<Partial<TrackingConfig>>(DEFAULT_TRACKING);
+  const [trackingConsent, setTrackingConsentState] = useState<TrackingConsentMode>(() =>
+    getTrackingConsent()
+  );
+  const [previewCmsDraft, setPreviewCmsDraft] = useState<SiteCMSConfig | null>(null);
+  const [agentBEnabled, setAgentBEnabled] = useState(true);
+  const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
+  const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
+  const [promoPages, setPromoPages] = useState<PromoPage[]>(DEFAULT_PROMO_PAGES);
+
+  const activeCms = previewCmsDraft || cms;
+
+  // Homepage nested category explorer state
+  const [homeExplorerCatId, setHomeExplorerCatId] = useState<string>('cat-unstitched');
+
+  // Shop Smart Filters
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortOption>('featured');
+  const [minPriceInput, setMinPriceInput] = useState('');
+  const [maxPriceInput, setMaxPriceInput] = useState('');
+  const [selectedSize, setSelectedSize] = useState<string>('all');
+  const [selectedColor, setSelectedColor] = useState<string>('all');
+  const [selectedTag, setSelectedTag] = useState<string>('all');
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [filtersDrawerOpen, setFiltersDrawerOpen] = useState(false);
+
+  // Modals & Drawers
+  const [activeProduct, setActiveProduct] = useState<Product | null>(null);
+  const [modalInitialColor, setModalInitialColor] = useState<string | undefined>(undefined);
+  const [cardColorMap, setCardColorMap] = useState<Record<string, string>>({});
+  const [cartOpen, setCartOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+
+  // Shopping Bag & Wishlist
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(CART_STORAGE_KEY);
+      return saved ? (JSON.parse(saved) as CartItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => readGuestWishlist());
+
+  // Supabase Auth RBAC State (Customer & Admin) + Mock Test Mode fallback
+  const [authUser, setAuthUser] = useState<AppAuthUser | null>(null);
+  const [customer, setCustomer] = useState<CustomerPublic | null>(null);
+  const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [adminName, setAdminName] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [cart]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  useEffect(() => {
+    function handlePopState() {
+      const parsed = parsePathname(window.location.pathname);
+      setRoute(parsed.route);
+      if (parsed.categorySlug) {
+        const matchedCat = categories.find(
+          (c) => c.slug === parsed.categorySlug && c.isActive !== false
+        );
+        if (matchedCat) {
+          setSelectedCategoryId(matchedCat.id);
+          setSelectedSubcategoryId('all');
+        } else {
+          setRoute('not_found');
+        }
+      } else if (parsed.route === 'shop' && !parsed.productSlug) {
+        setSelectedCategoryId('all');
+        setSelectedSubcategoryId('all');
+      }
+      if (parsed.productSlug) {
+        const matched = products.find((p) => p.slug === parsed.productSlug);
+        setActiveProduct(matched || null);
+      } else {
+        setActiveProduct(null);
+      }
+    }
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [products, categories]);
+
+  // Live Supabase public storefront subscription + lightweight product_stock deltas
+  useEffect(() => {
+    const unsub = subscribePublicStorefront({
+      onCategories: (cats) => setCategories(cats),
+      onProducts: (prods) => setProducts(prods),
+      onPromoPages: (promos) => setPromoPages(promos),
+      onCms: (nextCms, trackingPublic, nextAgentBEnabled) => {
+        setCms(nextCms);
+        setTrackingConfig(trackingPublic);
+        setAgentBEnabled(nextAgentBEnabled);
+        initClientTrackingScripts(trackingPublic);
+      },
+      onStockDelta: (productId, variantId, stock) => {
+        setProducts((prev) =>
+          prev.map((prod) =>
+            prod.id !== productId
+              ? prod
+              : {
+                  ...prod,
+                  variants: prod.variants.map((v) =>
+                    v.id === variantId ? { ...v, stock: Math.max(0, stock) } : v
+                  ),
+                }
+          )
+        );
+      },
+    });
+    void trackStoreEvent({ eventName: 'PageView' });
+    return () => unsub();
+  }, []);
+
+  // First-Party Analytics session_start & page_view recording
+  useEffect(() => {
+    const { visitorId, sessionId, isNewSession } = getOrCreateAnalyticsIds();
+    const path =
+      route === 'not_found'
+        ? window.location.pathname || '/404'
+        : ROUTE_PATHS[route] || '/';
+    if (isNewSession) {
+      void recordFirstPartyAnalyticsEvent({
+        visitorId,
+        sessionId,
+        eventType: 'session_start',
+        path,
+      });
+    }
+    void recordFirstPartyAnalyticsEvent({
+      visitorId,
+      sessionId,
+      eventType: 'page_view',
+      path,
+    });
+  }, [route]);
+
+  const handleStorefrontDataChanged = useCallback(() => {
+    if (!supabase) {
+      const mockState = getMockState();
+      setCategories(mockState.categories.filter((c) => c.isActive !== false));
+      setProducts(mockState.products.filter((p) => p.isActive !== false));
+      setPromoPages(mockState.promoPages.filter((p) => p.isPublished !== false));
+      setCms(mockState.cms);
+      setTrackingConfig(mockState.tracking);
+      setAgentBEnabled(mockState.agentConfig.agentB.enabled !== false);
+    }
+  }, []);
+
+  // Supabase Auth State Listener (separates Customer Profile & Admin RBAC)
+  const syncSignedInUser = useCallback(async (user: AppAuthUser | null) => {
+    setAuthUser(user);
+    if (!user) {
+      setCustomer(null);
+      setCustomerOrders([]);
+      setIsAdminUser(false);
+      setAdminName(null);
+      setWishlistIds(readGuestWishlist());
+      return;
+    }
+
+    const adminFlag = await checkIsAdmin(user);
+    setIsAdminUser(adminFlag);
+    setAdminName(adminFlag ? user.displayName || user.email || 'Admin' : null);
+    if (adminFlag) {
+      ensureAdminRecordAndSeed(user).catch((err) =>
+        console.warn('Bootstrap seed note:', err)
+      );
+    }
+
+    try {
+      const guestIds = readGuestWishlist();
+      const [cust, ords, mergedWishlist] = await Promise.all([
+        upsertCustomerProfile(user),
+        fetchCustomerOrders(user.uid),
+        mergeCustomerWishlistOnLogin(user.uid, guestIds),
+      ]);
+      setCustomer(cust);
+      setCustomerOrders(ords);
+      setWishlistIds(mergedWishlist);
+      try {
+        localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(mergedWishlist));
+      } catch {
+        // Ignore storage error
+      }
+    } catch (err) {
+      console.warn('Customer profile sync skipped:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    const mockAllowed = isLocalMockModeEnabled();
+    // TODO: REMOVE BEFORE PRODUCTION — Restore mock test session if active
+    const initialMock = mockAllowed ? getMockSessionUser() : null;
+    if (initialMock) {
+      void syncSignedInUser(initialMock);
+    }
+
+    let hasLiveSupabaseUser = false;
+    let unsubSupabase: (() => void) | undefined;
+
+    if (supabase) {
+      void supabase.auth.getSession().then(({ data }) => {
+        const session = data.session;
+        if (session?.user) {
+          hasLiveSupabaseUser = true;
+          if (mockAllowed) setMockSessionRole('none');
+          void syncSignedInUser(toAppAuthUser(session.user, session.access_token));
+        }
+      });
+
+      const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (session?.user) {
+          hasLiveSupabaseUser = true;
+          if (mockAllowed) setMockSessionRole('none');
+          void syncSignedInUser(toAppAuthUser(session.user, session.access_token));
+        } else {
+          hasLiveSupabaseUser = false;
+          void syncSignedInUser(mockAllowed ? getMockSessionUser() : null);
+        }
+      });
+      unsubSupabase = () => authListener.subscription.unsubscribe();
+    }
+
+    // TODO: REMOVE BEFORE PRODUCTION
+    const unsubMock = mockAllowed
+      ? subscribeMockSession(() => {
+          if (!hasLiveSupabaseUser) {
+            void syncSignedInUser(getMockSessionUser());
+          }
+        })
+      : () => {};
+
+    return () => {
+      unsubSupabase?.();
+      unsubMock();
+    };
+  }, [syncSignedInUser]);
+
+  const handleLogout = useCallback(async () => {
+    // TODO: REMOVE BEFORE PRODUCTION
+    if (isLocalMockModeEnabled()) setMockSessionRole('none');
+    await signOutSupabase();
+    setAuthUser(null);
+    setCustomer(null);
+    setCustomerOrders([]);
+    setIsAdminUser(false);
+    setAdminName(null);
+    setWishlistIds(readGuestWishlist());
+  }, []);
+
+  // Open deep-linked product slug once products are available
+  useEffect(() => {
+    if (pendingProductSlug && products.length > 0) {
+      const match = products.find((p) => p.slug === pendingProductSlug);
+      if (match) {
+        setActiveProduct(match);
+      } else {
+        setRoute('not_found');
+      }
+      setPendingProductSlug(undefined);
+    }
+  }, [pendingProductSlug, products]);
+
+  // Open deep-linked /category/:slug once categories are available
+  useEffect(() => {
+    if (pendingCategorySlug && categories.length > 0) {
+      const match = categories.find((c) => c.slug === pendingCategorySlug && c.isActive !== false);
+      if (match) {
+        setSelectedCategoryId(match.id);
+        setSelectedSubcategoryId('all');
+        setRoute('shop');
+      } else {
+        setRoute('not_found');
+      }
+      setPendingCategorySlug(undefined);
+    }
+  }, [pendingCategorySlug, categories]);
+
+  const activeCategoryForSeo = useMemo(
+    () =>
+      selectedCategoryId !== 'all'
+        ? categories.find((c) => c.id === selectedCategoryId) || null
+        : null,
+    [categories, selectedCategoryId]
+  );
+
+  // Dynamic SEO metadata, canonical URL, Search Console verification, and JSON-LD structured data
+  useEffect(() => {
+    const upsertMeta = (attr: 'name' | 'property', key: string, content: string) => {
+      let el = document.querySelector(`meta[${attr}="${key}"]`);
+      if (!content) {
+        el?.remove();
+        return;
+      }
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    const seoRoute: SeoRoute = activeProduct
+      ? 'product'
+      : route === 'shop' && activeCategoryForSeo
+        ? 'category'
+        : route;
+
+    const seo = buildRouteSeo({
+      route: seoRoute,
+      lang,
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      cms: activeCms,
+      activeProduct,
+      activePromo: route === 'promo' ? promoPages[0] || null : null,
+      activeCategory: activeCategoryForSeo,
+    });
+
+    document.title = seo.title;
+    upsertMeta('name', 'description', seo.description);
+    upsertMeta('name', 'robots', seo.robots);
+    upsertMeta('property', 'og:title', seo.title);
+    upsertMeta('property', 'og:description', seo.description);
+    upsertMeta('property', 'og:type', seo.ogType);
+    upsertMeta('property', 'og:url', seo.canonicalUrl);
+    if (seo.ogImage) upsertMeta('property', 'og:image', seo.ogImage);
+    upsertMeta('name', 'twitter:title', seo.title);
+    upsertMeta('name', 'twitter:description', seo.description);
+    if (seo.ogImage) upsertMeta('name', 'twitter:image', seo.ogImage);
+    upsertMeta(
+      'name',
+      'google-site-verification',
+      (trackingConfig.googleSiteVerification || '').trim()
+    );
+
+    let canonical = document.querySelector('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonical);
+    }
+    canonical.setAttribute('href', seo.canonicalUrl);
+
+    const graphs = buildJsonLdGraphs({
+      origin: window.location.origin,
+      cms: activeCms,
+      categories,
+      activeProduct,
+      activeCategory: activeCategoryForSeo,
+      route: seoRoute,
+    });
+    let ldScript = document.getElementById('fuglu-jsonld') as HTMLScriptElement | null;
+    if (!ldScript) {
+      ldScript = document.createElement('script');
+      ldScript.id = 'fuglu-jsonld';
+      ldScript.type = 'application/ld+json';
+      document.head.appendChild(ldScript);
+    }
+    ldScript.textContent = JSON.stringify(graphs);
+  }, [activeCms, lang, route, activeProduct, activeCategoryForSeo, promoPages, categories, trackingConfig]);
+
+  // Debounced Search event tracking on Shop catalog queries
+  useEffect(() => {
+    if (route !== 'shop') return;
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) return;
+    const timer = window.setTimeout(() => {
+      void trackStoreEvent({
+        eventName: 'Search',
+        searchQuery: trimmed.slice(0, 100),
+        contentName: trimmed.slice(0, 100),
+        externalId: authUser?.uid,
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [route, searchQuery, authUser?.uid]);
+
+  function navigateTo(next: ActiveRoute, pushUrl = true) {
+    setRoute(next);
+    setMobileMenuOpen(false);
+    setActiveProduct(null);
+    if (pushUrl && next !== 'not_found') {
+      const targetPath = ROUTE_PATHS[next] || '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({ route: next }, '', targetPath);
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function handleOpenProduct(product: Product, preferredColor?: string) {
+    setModalInitialColor(preferredColor);
+    setActiveProduct(product);
+    const productPath = `/product/${encodeURIComponent(product.slug)}`;
+    if (window.location.pathname !== productPath) {
+      window.history.pushState({ route: 'shop', productSlug: product.slug }, '', productPath);
+    }
+    void trackStoreEvent({
+      eventName: 'ViewContent',
+      valueBDT: product.priceBDT,
+      contentIds: [product.id],
+      contentName: product.titleEn,
+      userEmail: customer?.email,
+      userPhone: customer?.phone,
+      externalId: authUser?.uid,
+    });
+  }
+
+  function handleCloseProduct() {
+    setActiveProduct(null);
+    setModalInitialColor(undefined);
+    const backPath =
+      route === 'not_found'
+        ? '/shop'
+        : route === 'shop' && activeCategoryForSeo?.slug
+          ? `/category/${encodeURIComponent(activeCategoryForSeo.slug)}`
+          : ROUTE_PATHS[route] || '/';
+    if (window.location.pathname.startsWith('/product/')) {
+      window.history.pushState({ route: route === 'not_found' ? 'shop' : route }, '', backPath);
+    }
+  }
+
+  const handleToggleWishlist = useCallback(
+    (productId: string) => {
+      setWishlistIds((prev) => {
+        const exists = prev.includes(productId);
+        const nextIds = exists ? prev.filter((id) => id !== productId) : [productId, ...prev];
+        try {
+          localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(nextIds));
+        } catch {
+          // Ignore quota issues
+        }
+        if (authUser) {
+          void saveCustomerWishlist(authUser.uid, nextIds);
+        }
+        return nextIds;
+      });
+    },
+    [authUser]
+  );
+
+  function handleAddToCart(
+    product: Product,
+    variantId: string,
+    quantity: number,
+    buyNow = false,
+    promoPageId?: string,
+    selectedColor?: string
+  ) {
+    const variant = product.variants.find((v) => v.id === variantId) || product.variants[0];
+    if (!variant) return;
+    const isCosmetics = isCosmeticsCategory(product.categoryId, categories);
+    const colorOptions = isCosmetics ? [] : getProductColorOptions(product, categories);
+    const resolvedColorRaw = isCosmetics
+      ? undefined
+      : (variant.color || selectedColor || colorOptions[0]?.name)?.trim();
+    const matchedColorOpt = resolvedColorRaw
+      ? colorOptions.find((o) => o.name.toLowerCase() === resolvedColorRaw.toLowerCase())
+      : undefined;
+    const resolvedColor = matchedColorOpt?.name || resolvedColorRaw || undefined;
+
+    const promo = promoPageId
+      ? promoPages.find((p) => p.id === promoPageId && p.isPublished && p.productId === product.id)
+      : undefined;
+    const basePrice = promo ? promo.offerPriceBDT : product.priceBDT;
+    const unitPriceBDT = basePrice + (variant.priceDeltaBDT || 0);
+    const resolvedImage =
+      getImagesForProductColor(product, resolvedColor, categories)[0] || product.images[0];
+    const lineKey = formatCartItemKey(product.id, variant.id, resolvedColor);
+
+    setCart((prev) => {
+      const existing = prev.find(
+        (i) => formatCartItemKey(i.productId, i.variantId, i.color) === lineKey
+      );
+      if (existing) {
+        return prev.map((i) =>
+          formatCartItemKey(i.productId, i.variantId, i.color) === lineKey
+            ? {
+                ...i,
+                unitPriceBDT,
+                promoPageId: promo?.id ?? i.promoPageId,
+                quantity: Math.min(variant.stock, i.quantity + quantity),
+              }
+            : i
+        );
+      }
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          variantId: variant.id,
+          titleBn: product.titleBn,
+          titleEn: product.titleEn,
+          variantLabelBn: variant.labelBn,
+          variantLabelEn: variant.labelEn,
+          ...(resolvedColor ? { color: resolvedColor } : {}),
+          ...(matchedColorOpt?.nameBn || variant.colorBn
+            ? { colorBn: variant.colorBn || matchedColorOpt?.nameBn }
+            : {}),
+          ...(matchedColorOpt?.hex || variant.colorHex
+            ? { colorHex: variant.colorHex || matchedColorOpt?.hex }
+            : {}),
+          ...(variant.size ? { size: variant.size } : {}),
+          imageUrl: resolvedImage,
+          unitPriceBDT,
+          quantity,
+          ...(promo ? { promoPageId: promo.id } : {}),
+        },
+      ];
+    });
+
+    void trackStoreEvent({
+      eventName: 'AddToCart',
+      valueBDT: unitPriceBDT * quantity,
+      contentIds: [product.id],
+      contentName: `${product.titleEn}${resolvedColor ? ` (${resolvedColor})` : ''} × ${quantity}`,
+      userEmail: customer?.email,
+      userPhone: customer?.phone,
+      externalId: authUser?.uid,
+    });
+    handleCloseProduct();
+
+    if (buyNow) {
+      void trackStoreEvent({
+        eventName: 'InitiateCheckout',
+        valueBDT: unitPriceBDT * quantity,
+        contentIds: [product.id],
+        contentName: product.titleEn,
+        userEmail: customer?.email,
+        userPhone: customer?.phone,
+        externalId: authUser?.uid,
+      });
+      setCheckoutOpen(true);
+    } else {
+      setCartOpen(true);
+    }
+  }
+
+  function handleUpdateQty(productId: string, variantId: string, delta: number, color?: string) {
+    const targetKey = formatCartItemKey(productId, variantId, color);
+    setCart((prev) =>
+      prev
+        .map((item) =>
+          formatCartItemKey(item.productId, item.variantId, item.color) === targetKey
+            ? { ...item, quantity: item.quantity + delta }
+            : item
+        )
+        .filter((item) => item.quantity > 0)
+    );
+  }
+
+  function handleRemoveItem(productId: string, variantId: string, color?: string) {
+    const targetKey = formatCartItemKey(productId, variantId, color);
+    setCart((prev) =>
+      prev.filter((i) => formatCartItemKey(i.productId, i.variantId, i.color) !== targetKey)
+    );
+  }
+
+  // Category & Subcategory Helpers
+  const topCategories = useMemo(
+    () =>
+      categories
+        .filter((c) => c.isActive !== false && (!c.parentId || c.level === 0))
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [categories]
+  );
+
+  const explorerSubcategories = useMemo(() => {
+    const desc = new Set(getDescendantCategoryIds(categories, homeExplorerCatId));
+    return categories
+      .filter((c) => c.isActive !== false && c.id !== homeExplorerCatId && desc.has(c.id))
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [categories, homeExplorerCatId]);
+
+  const shopSubcategories = useMemo(() => {
+    if (selectedCategoryId === 'all') return [];
+    const desc = new Set(getDescendantCategoryIds(categories, selectedCategoryId));
+    return categories
+      .filter((c) => c.isActive !== false && c.id !== selectedCategoryId && desc.has(c.id))
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [categories, selectedCategoryId]);
+
+  const showShoeSizeFilter =
+    selectedCategoryId === 'all' || selectedCategoryId === 'cat-footwear';
+
+  const availableShoeSizes = useMemo(() => {
+    const set = new Set<string>();
+    products
+      .filter((p) => p.isActive !== false && p.categoryId === 'cat-footwear')
+      .forEach((p) => {
+        (p.sizes || []).forEach((s) => set.add(s));
+        p.variants.forEach((v) => {
+          if (v.size) set.add(v.size);
+        });
+      });
+    return Array.from(set).sort();
+  }, [products]);
+
+  const availableColors = useMemo(() => {
+    const set = new Set<string>();
+    products
+      .filter((p) => p.isActive !== false && !isCosmeticsCategory(p.categoryId, categories))
+      .forEach((p) => {
+        getProductColorOptions(p, categories).forEach((opt) => set.add(opt.name));
+      });
+    return Array.from(set).sort();
+  }, [products, categories]);
+
+  const availableTags = useMemo(() => {
+    const set = new Set<string>();
+    products
+      .filter((p) => p.isActive !== false)
+      .forEach((p) => (p.tags || []).forEach((tg) => set.add(tg)));
+    return Array.from(set).slice(0, 12);
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const catDescendants =
+      selectedCategoryId === 'all'
+        ? null
+        : new Set(getDescendantCategoryIds(categories, selectedCategoryId));
+    const subDescendants =
+      selectedSubcategoryId === 'all'
+        ? null
+        : new Set(getDescendantCategoryIds(categories, selectedSubcategoryId));
+
+    const minP = minPriceInput ? Number(minPriceInput) : 0;
+    const maxP = maxPriceInput ? Number(maxPriceInput) : Number.POSITIVE_INFINITY;
+    const q = searchQuery.trim().toLowerCase();
+
+    const matched = products.filter((p) => {
+      if (p.isActive === false) return false;
+      const matchesCat =
+        !catDescendants ||
+        catDescendants.has(p.categoryId) ||
+        Boolean(p.subcategoryId && catDescendants.has(p.subcategoryId));
+
+      const matchesSub =
+        !subDescendants ||
+        Boolean(p.subcategoryId && subDescendants.has(p.subcategoryId)) ||
+        subDescendants.has(p.categoryId);
+
+      const matchesQuery =
+        !q ||
+        p.titleBn.toLowerCase().includes(q) ||
+        p.titleEn.toLowerCase().includes(q) ||
+        p.subtitleBn.toLowerCase().includes(q) ||
+        p.subtitleEn.toLowerCase().includes(q) ||
+        (p.tags || []).some((tg) => tg.toLowerCase().includes(q));
+
+      const matchesPrice = p.priceBDT >= minP && p.priceBDT <= maxP;
+      const matchesSize =
+        selectedSize === 'all' ||
+        !showShoeSizeFilter ||
+        (p.sizes || []).includes(selectedSize) ||
+        p.variants.some((v) => v.size === selectedSize || v.labelEn === selectedSize);
+
+      const matchesColor =
+        selectedColor === 'all' ||
+        getProductColorOptions(p, categories).some(
+          (opt) => opt.name.toLowerCase() === selectedColor.toLowerCase()
+        );
+
+      const matchesTag = selectedTag === 'all' || (p.tags || []).includes(selectedTag);
+      const matchesStock = !inStockOnly || getTotalProductStock(p) > 0;
+
+      return (
+        matchesCat &&
+        matchesSub &&
+        matchesQuery &&
+        matchesPrice &&
+        matchesSize &&
+        matchesColor &&
+        matchesTag &&
+        matchesStock
+      );
+    });
+
+    if (sortBy === 'price_asc') {
+      return [...matched].sort((a, b) => a.priceBDT - b.priceBDT);
+    }
+    if (sortBy === 'price_desc') {
+      return [...matched].sort((a, b) => b.priceBDT - a.priceBDT);
+    }
+    if (sortBy === 'newest') {
+      return [...matched].sort((a, b) =>
+        (b.createdAt || '').localeCompare(a.createdAt || '')
+      );
+    }
+    return matched;
+  }, [
+    products,
+    categories,
+    selectedCategoryId,
+    selectedSubcategoryId,
+    searchQuery,
+    minPriceInput,
+    maxPriceInput,
+    selectedSize,
+    showShoeSizeFilter,
+    selectedColor,
+    selectedTag,
+    inStockOnly,
+    sortBy,
+  ]);
+
+  const hasActiveShopFilters =
+    selectedCategoryId !== 'all' ||
+    selectedSubcategoryId !== 'all' ||
+    searchQuery.trim() !== '' ||
+    minPriceInput !== '' ||
+    maxPriceInput !== '' ||
+    selectedSize !== 'all' ||
+    selectedColor !== 'all' ||
+    selectedTag !== 'all' ||
+    inStockOnly;
+
+  function resetShopFilters() {
+    setSelectedCategoryId('all');
+    setSelectedSubcategoryId('all');
+    setSearchQuery('');
+    setMinPriceInput('');
+    setMaxPriceInput('');
+    setSelectedSize('all');
+    setSelectedColor('all');
+    setSelectedTag('all');
+    setInStockOnly(false);
+    setSortBy('featured');
+  }
+
+  const featuredProducts = useMemo(() => {
+    const active = products.filter((p) => p.isActive !== false);
+    const feat = active.filter((p) => p.featured);
+    return (feat.length > 0 ? feat : active).slice(0, 6);
+  }, [products]);
+
+  const wishlistProducts = useMemo(
+    () => products.filter((p) => p.isActive !== false && wishlistIds.includes(p.id)),
+    [products, wishlistIds]
+  );
+
+  const totalBagCount = cart.reduce((s, i) => s + i.quantity, 0);
+  const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+
+  function openCategoryInShop(categoryId: string, subcategoryId = 'all') {
+    setSelectedCategoryId(categoryId);
+    setSelectedSubcategoryId(subcategoryId);
+    setSelectedSize('all');
+    const matchedCat = categoryId === 'all' ? null : categoryMap.get(categoryId);
+    navigateTo('shop', false);
+    const targetPath = matchedCat?.slug
+      ? `/category/${encodeURIComponent(matchedCat.slug)}`
+      : '/shop';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ route: 'shop', categoryId }, '', targetPath);
+    }
+  }
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen flex flex-col bg-[#F3EEE3] text-[#11110F]">
+        {/* Live Draft CMS Preview Banner */}
+        {previewCmsDraft && (
+          <div className="no-print bg-[#C8A45D] text-[#11110F] px-4 py-2 text-xs font-semibold flex flex-wrap items-center justify-center gap-3 z-50">
+            <Eye className="w-4 h-4" />
+            <span>
+              {lang === 'bn'
+                ? 'ড্রাফট CMS প্রিভিউ মোড চালু আছে (এখনো প্রকাশিত হয়নি)'
+                : 'Previewing Unsaved CMS Draft'}
+            </span>
+            <button
+              type="button"
+              onClick={() => navigateTo('admin')}
+              className="px-2.5 py-1 rounded bg-[#11110F] text-[#F3EEE3] text-[11px]"
+            >
+              {lang === 'bn' ? 'অ্যাডমিনে ফিরুন' : 'Return to Admin'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewCmsDraft(null)}
+              className="underline text-[11px]"
+            >
+              {lang === 'bn' ? 'প্রিভিউ বন্ধ করুন' : 'Exit Preview'}
+            </button>
+          </div>
+        )}
+
+        {/* Permanent Upper-Corner Midnight Utility Bar */}
+        <div className="no-print h-8 bg-[#11110F] border-b border-[#F3EEE3]/10 px-4 sm:px-6 flex items-center justify-between gap-3 text-[11px] text-[#B7B0A4]">
+          <div className="flex items-center gap-2 min-w-0">
+            {showAnnouncement ? (
+              <>
+                <span className="truncate text-[#F3EEE3]/90">
+                  {lang === 'bn' ? activeCms.announcementBn : activeCms.announcementEn}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAnnouncement(false)}
+                  aria-label="Dismiss announcement"
+                  className="text-[#B7B0A4] hover:text-[#F3EEE3] shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </>
+            ) : (
+              <span className="font-serif-brand tracking-[0.2em] text-[#C8A45D] uppercase text-[11px]">
+                FUGLU COLLECTION
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLang((prev) => (prev === 'bn' ? 'en' : 'bn'))}
+              aria-label="Switch language"
+              className="text-[#C8A45D] font-semibold hover:underline whitespace-nowrap"
+            >
+              {lang === 'bn' ? 'English' : 'বাংলা'}
+            </button>
+            <span className="text-[#C8A45D]/40" aria-hidden="true">
+              |
+            </span>
+            <button
+              type="button"
+              onClick={() => navigateTo('account')}
+              className={`inline-flex items-center gap-1 whitespace-nowrap hover:text-[#C8A45D] transition-colors ${
+                route === 'account' ? 'text-[#C8A45D] font-semibold' : 'text-[#F3EEE3]'
+              }`}
+            >
+              <UserIcon className="w-3 h-3" />
+              <span>{customer ? customer.name.split(' ')[0] : t(lang, 'navAccount')}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Strict 3-Zone Main Midnight Header */}
+        <header className="no-print sticky top-0 z-30 px-3 sm:px-6 pt-3 pointer-events-none">
+          <div className="pointer-events-auto max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 rounded-full fx-glass-nav flex items-center justify-between gap-4 sm:gap-6">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('home');
+              }}
+              className="flex items-center gap-3 whitespace-nowrap shrink-0 group"
+            >
+              <BrandLogoMark
+                logoImageUrl={activeCms.logoImageUrl}
+                brandName="FUGLU COLLECTION"
+                logoText={activeCms.logoText}
+                size="md"
+                shape="crest"
+              />
+              <span className="font-serif-brand text-xl sm:text-2xl font-semibold tracking-[0.14em] text-[#C8A45D] group-hover:text-[#D7B673] transition-colors">
+                FUGLU
+              </span>
+            </a>
+
+            <nav
+              aria-label="Primary Navigation"
+              className="hidden md:flex items-center gap-7 text-sm text-[#B7B0A4]"
+            >
+              {(
+                [
+                  ['home', t(lang, 'navHome')],
+                  ['shop', t(lang, 'navShop')],
+                  ['promo', t(lang, 'navPromo')],
+                  ['track', t(lang, 'navTrack')],
+                  ['about', t(lang, 'navAbout')],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => navigateTo(key)}
+                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors hover:text-[#C8A45D] ${
+                    route === key ? 'text-[#C8A45D] font-medium' : 'text-[#F3EEE3]/85'
+                  }`}
+                >
+                  {label}
+                  {route === key && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 right-0 -bottom-0.5 h-[1.5px] bg-[#C8A45D]"
+                    />
+                  )}
+                </button>
+              ))}
+            </nav>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigateTo('wishlist')}
+                aria-label={`${t(lang, 'navWishlist')} (${wishlistIds.length})`}
+                className={`relative w-10 h-10 rounded-full border flex items-center justify-center transition-colors ${
+                  route === 'wishlist'
+                    ? 'border-[#C8A45D] bg-[#C8A45D]/15 text-[#C8A45D]'
+                    : 'border-[#F3EEE3]/20 text-[#F3EEE3] hover:border-[#C8A45D] hover:text-[#C8A45D]'
+                }`}
+              >
+                <Heart className={`w-4 h-4 ${wishlistIds.length > 0 ? 'fill-[#C8A45D] text-[#C8A45D]' : ''}`} />
+                {wishlistIds.length > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C8A45D] text-[#11110F] font-mono-num text-[10px] font-bold flex items-center justify-center">
+                    {wishlistIds.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCartOpen(true)}
+                aria-label={`${t(lang, 'navCart')} (${totalBagCount})`}
+                className="atelier-btn-primary rounded-full px-4 py-2.5 text-xs flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>
+                  {t(lang, 'navCart')} ({totalBagCount})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                aria-expanded={mobileMenuOpen}
+                aria-label="Toggle navigation menu"
+                className="md:hidden w-10 h-10 rounded-full border border-[#F3EEE3]/20 flex items-center justify-center text-[#F3EEE3] hover:border-[#C8A45D] transition-colors"
+              >
+                {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            </div>
+          </div>
+
+          <AnimatePresence>
+            {mobileMenuOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.22, ease: ATELIER_EASE }}
+                className="pointer-events-auto md:hidden mt-2 rounded-3xl border border-[#D9B979]/25 bg-[#14110E]/95 backdrop-blur-xl px-6 py-3 flex flex-col divide-y divide-[#F3EEE3]/10 text-sm"
+              >
+                {(
+                  [
+                    ['home', t(lang, 'navHome')],
+                    ['shop', t(lang, 'navShop')],
+                    ['promo', t(lang, 'navPromo')],
+                    ['wishlist', `${t(lang, 'navWishlist')} (${wishlistIds.length})`],
+                    ['track', t(lang, 'navTrack')],
+                    ['about', t(lang, 'navAbout')],
+                    ['shipping', t(lang, 'shippingTitle')],
+                    ['returns', t(lang, 'returnsTitle')],
+                    ['contact', t(lang, 'contactTitle')],
+                    ['account', t(lang, 'navAccount')],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => navigateTo(key)}
+                    className={`text-left py-3 min-h-[44px] flex items-center justify-between transition-colors ${
+                      route === key ? 'text-[#C8A45D] font-medium' : 'text-[#F3EEE3]'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[#B7B0A4]" />
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </header>
+
+        <main className="flex-1">
+          {route === 'home' && (
+            <>
+              {/* Cinematic Full-Bleed Hero: image-first, serif headline, floating badge */}
+              <section className="relative -mt-[68px] sm:-mt-[76px] atelier-hero-cinematic border-b border-[#C8A45D]/20 overflow-hidden min-h-[700px] sm:min-h-[760px] lg:min-h-[820px] flex items-end lg:items-center">
+                <div className="absolute inset-0 fx-kenburns">
+                  <MediaImage
+                    src={activeCms.heroImageUrl}
+                    alt="FUGLU COLLECTION"
+                    aspectClass="h-full"
+                    className="h-full"
+                    surface="dark"
+                    priority
+                    width={1280}
+                    height={880}
+                    sizes="100vw"
+                    imgClassName="object-[68%_30%] lg:object-[70%_30%]"
+                  />
+                </div>
+                <div
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#14110E] via-[#14110E]/55 to-[#14110E]/20 lg:bg-gradient-to-r lg:from-[#14110E]/90 lg:via-[#14110E]/55 lg:to-transparent"
+                  aria-hidden="true"
+                />
+                <div className="pointer-events-none absolute inset-0 atelier-hero-sweep" aria-hidden="true" />
+
+                <div className="relative z-10 w-full max-w-7xl mx-auto px-5 sm:px-6 pt-36 pb-14 sm:pb-16 lg:py-28">
+                  <SectionReveal variant="editorial" className="max-w-[44rem] space-y-6">
+                    <div className="text-[11px] sm:text-xs tracking-[0.32em] uppercase text-[#D9B979] font-sans-ui">
+                      FUGLU COLLECTION
+                    </div>
+
+                    <h1
+                      className={`font-serif-brand font-medium text-[#F3EEE3] ${
+                        lang === 'bn'
+                          ? 'text-[2.6rem] sm:text-6xl lg:text-[4.75rem] leading-[1.18]'
+                          : 'text-[3.4rem] sm:text-[5.5rem] lg:text-[7rem] leading-[1.02] tracking-[-0.01em]'
+                      }`}
+                    >
+                      {(() => {
+                        const title =
+                          (lang === 'bn' ? activeCms.heroTitleBn : activeCms.heroTitleEn) || '';
+                        const [first, ...rest] = title.trim().split(/\s+/);
+                        return (
+                          <>
+                            <span className={`fx-shimmer-text ${lang === 'bn' ? '' : 'italic'}`}>
+                              {first}
+                            </span>
+                            {rest.length > 0 ? ` ${rest.join(' ')}` : ''}
+                          </>
+                        );
+                      })()}
+                    </h1>
+
+                    <p className="text-sm sm:text-base lg:text-lg text-[#F3EEE3]/80 leading-relaxed max-w-xl">
+                      {lang === 'bn' ? activeCms.heroSubtitleBn : activeCms.heroSubtitleEn}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-3.5 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('shop')}
+                        className="atelier-btn-primary rounded-full px-8 py-4 text-sm inline-flex items-center gap-2 whitespace-nowrap"
+                      >
+                        <span>{lang === 'bn' ? activeCms.heroCtaBn : activeCms.heroCtaEn}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('promo')}
+                        className="atelier-btn-secondary-dark rounded-full px-7 py-4 text-sm whitespace-nowrap backdrop-blur-sm"
+                      >
+                        {lang === 'bn' ? activeCms.heroSecondaryCtaBn : activeCms.heroSecondaryCtaEn}
+                      </button>
+                    </div>
+
+                    <div className="pt-5 border-t border-[#F3EEE3]/15 flex flex-wrap items-center gap-x-6 gap-y-2.5 max-w-xl">
+                      {topCategories.slice(0, 3).map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => openCategoryInShop(cat.id)}
+                          className="group inline-flex items-center gap-1.5 text-xs font-medium text-[#F3EEE3]/90 hover:text-[#D9B979] transition-colors"
+                        >
+                          <span>{lang === 'bn' ? cat.nameBn : cat.nameEn}</span>
+                          <ChevronRight className="w-3.5 h-3.5 text-[#D9B979] transition-transform group-hover:translate-x-0.5" />
+                        </button>
+                      ))}
+                    </div>
+                  </SectionReveal>
+                </div>
+
+                {/* Floating rotating badge */}
+                <div
+                  className="absolute right-4 top-24 w-20 h-20 sm:right-6 sm:top-auto sm:bottom-16 sm:w-36 sm:h-36 lg:right-16 lg:w-44 lg:h-44 fx-float"
+                  aria-hidden="true"
+                >
+                  <div className="absolute inset-0 rounded-full bg-[#14110E]/55 backdrop-blur-md border border-[#D9B979]/40" />
+                  <svg className="absolute inset-0 fx-spin-slow" viewBox="0 0 200 200">
+                    <defs>
+                      <path id="fuglu-badge-circle" d="M100,100 m-76,0 a76,76 0 1,1 152,0 a76,76 0 1,1 -152,0" />
+                    </defs>
+                    <text fontSize="13" letterSpacing="3" fill="#D9B979" textLength="470" lengthAdjust="spacing">
+                      <textPath href="#fuglu-badge-circle">
+                        FUGLU COLLECTION · ELEGANCE IN EVERY THREAD ·
+                      </textPath>
+                    </text>
+                  </svg>
+                  <div className="absolute inset-0 flex items-center justify-center text-[#D9B979]">
+                    <Sparkles className="w-5 h-5 sm:w-7 sm:h-7" />
+                  </div>
+                </div>
+              </section>
+
+              {/* Collections marquee strip */}
+              <div className="no-print border-b border-[#C8A45D]/25 bg-[#1D1913] overflow-hidden" aria-hidden="true">
+                <div className="fx-marquee flex items-center whitespace-nowrap py-3.5 sm:py-4 font-serif-brand italic text-lg sm:text-2xl text-[#D9B979]">
+                  {[0, 1, 2, 3].map((dup) => (
+                    <div key={dup} className="flex items-center shrink-0">
+                      {topCategories.map((cat) => (
+                        <span key={`${dup}-${cat.id}`} className="flex items-center">
+                          <span className="px-7 sm:px-10">{lang === 'bn' ? cat.nameBn : cat.nameEn}</span>
+                          <span className="w-1.5 h-1.5 rotate-45 bg-[#C8A45D]" />
+                        </span>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Warm Ivory Main Content Canvas (~60% Ivory) */}
+              <section className="max-w-7xl mx-auto px-5 sm:px-6 py-14 sm:py-18 space-y-16 sm:space-y-20">
+                {/* Swipeable Category Showcase & Nested Subcategory Explorer */}
+                <SectionReveal className="space-y-7">
+                  <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#11110F]/12 pb-5">
+                    <div className="space-y-1.5">
+                      <h2 className="font-serif-brand text-3xl sm:text-4xl lg:text-5xl font-medium text-[#11110F]">
+                        {lang === 'bn'
+                          ? activeCms.featuredCategoriesTitleBn
+                          : activeCms.featuredCategoriesTitleEn}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#5A5750]">
+                        {lang === 'bn'
+                          ? activeCms.featuredCategoriesSubtitleBn
+                          : activeCms.featuredCategoriesSubtitleEn}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openCategoryInShop('all')}
+                      className="text-sm text-[#8F6E2C] hover:text-[#11110F] font-semibold inline-flex items-center gap-1.5 self-start md:self-auto whitespace-nowrap transition-colors"
+                    >
+                      <span>{t(lang, 'shopAll')}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Swipeable on Mobile/Tablet, Staggered Editorial 3-Col Grid on Desktop */}
+                  <div className="flex overflow-x-auto snap-x snap-mandatory gap-4 pb-2 no-scrollbar md:grid md:grid-cols-3 md:gap-7 md:overflow-visible md:pb-0 md:items-start">
+                    {topCategories.map((cat, idx) => (
+                      <div
+                        key={cat.id}
+                        className={`snap-start shrink-0 w-[84%] sm:w-[56%] md:w-auto ${
+                          idx % 3 === 1 ? 'md:mt-14' : ''
+                        }`}
+                      >
+                        <TiltShowcaseCard className="h-full">
+                          <button
+                            type="button"
+                            onClick={() => openCategoryInShop(cat.id)}
+                            className="group relative block w-full text-left rounded-2xl overflow-hidden bg-[#1D1913] atelier-card-shadow"
+                          >
+                            <MediaImage
+                              src={cat.imageUrl}
+                              alt={lang === 'bn' ? cat.nameBn : cat.nameEn}
+                              aspectClass={idx % 3 === 1 ? 'aspect-[4/5] md:aspect-[5/6]' : 'aspect-[4/5]'}
+                              surface="dark"
+                              zoomOnHover
+                            />
+                            <div
+                              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#14110E]/90 via-[#14110E]/15 to-transparent"
+                              aria-hidden="true"
+                            />
+                            <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6 flex items-end justify-between gap-4">
+                              <div className="space-y-1.5 min-w-0">
+                                <h3 className="font-serif-brand text-2xl sm:text-3xl font-semibold text-[#F3EEE3] leading-tight">
+                                  {lang === 'bn' ? cat.nameBn : cat.nameEn}
+                                </h3>
+                                <p className="text-xs text-[#F3EEE3]/75 line-clamp-2 leading-relaxed">
+                                  {lang === 'bn' ? cat.descriptionBn : cat.descriptionEn}
+                                </p>
+                              </div>
+                              <span className="shrink-0 w-11 h-11 rounded-full border border-[#D9B979]/60 flex items-center justify-center text-[#D9B979] transition-all duration-300 group-hover:bg-[#C8A45D] group-hover:text-[#14110E]">
+                                <ArrowRight className="w-4 h-4" />
+                                <span className="sr-only">{t(lang, 'exploreCollection')}</span>
+                              </span>
+                            </div>
+                          </button>
+                        </TiltShowcaseCard>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Interactive Nested Subcategory Explorer Strip */}
+                  <div className="atelier-panel p-4 sm:p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex overflow-x-auto gap-2 no-scrollbar">
+                        {topCategories.map((cat) => {
+                          const active = homeExplorerCatId === cat.id;
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => setHomeExplorerCatId(cat.id)}
+                              className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                                active
+                                  ? 'bg-[#11110F] text-[#C8A45D]'
+                                  : 'bg-[#F3EEE3] text-[#5A5750] hover:text-[#11110F]'
+                              }`}
+                            >
+                              {lang === 'bn' ? cat.nameBn : cat.nameEn}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openCategoryInShop(homeExplorerCatId)}
+                        className="text-xs font-semibold text-[#8F6E2C] hover:underline whitespace-nowrap"
+                      >
+                        {t(lang, 'exploreCollection')} →
+                      </button>
+                    </div>
+
+                    {explorerSubcategories.length > 0 && (
+                      <div className="flex overflow-x-auto gap-2 pb-0.5 no-scrollbar">
+                        {explorerSubcategories.map((sub) => (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => openCategoryInShop(homeExplorerCatId, sub.id)}
+                            className="px-3 py-1.5 rounded-lg border border-[#11110F]/12 bg-[#FFFFFF] hover:border-[#C8A45D] text-xs text-[#11110F] whitespace-nowrap shrink-0 transition-colors"
+                          >
+                            {sub.level === 2 ? '· ' : ''}
+                            {lang === 'bn' ? sub.nameBn : sub.nameEn}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </SectionReveal>
+
+              </section>
+
+              {/* Featured Products — full-bleed dark band */}
+              <section className="bg-[#14110E] border-y border-[#C8A45D]/20">
+                <div className="max-w-7xl mx-auto px-5 sm:px-6 py-14 sm:py-20">
+                {/* Featured Products Showcase */}
+                <SectionReveal className="space-y-8">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#F3EEE3]/12 pb-5">
+                    <div className="space-y-1">
+                      <h2 className="font-serif-brand text-3xl sm:text-4xl lg:text-5xl font-medium text-[#F3EEE3]">
+                        {lang === 'bn'
+                          ? activeCms.featuredProductsTitleBn
+                          : activeCms.featuredProductsTitleEn}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#B7B0A4]">
+                        {lang === 'bn'
+                          ? activeCms.featuredProductsSubtitleBn
+                          : activeCms.featuredProductsSubtitleEn}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openCategoryInShop('all')}
+                      className="text-xs sm:text-sm text-[#D9B979] hover:text-[#F3EEE3] font-semibold inline-flex items-center gap-1.5 self-start sm:self-auto transition-colors"
+                    >
+                      <span>{t(lang, 'shopAll')}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <StaggerGroup className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-7">
+                    {featuredProducts.map((product) => {
+                      const cat = categoryMap.get(product.categoryId);
+                      const totalStock = getTotalProductStock(product);
+                      const cardColors = getProductColorOptions(product, categories);
+                      const cardSelectedColor = cardColorMap[product.id] || cardColors[0]?.name;
+                      const cardImages = getImagesForProductColor(product, cardSelectedColor, categories);
+                      const hasDiscount = Boolean(
+                        product.compareAtPriceBDT && product.compareAtPriceBDT > product.priceBDT
+                      );
+                      const discountPercent =
+                        hasDiscount && product.compareAtPriceBDT
+                          ? Math.round(
+                              ((product.compareAtPriceBDT - product.priceBDT) /
+                                product.compareAtPriceBDT) *
+                                100
+                            )
+                          : 0;
+                      const wishlisted = wishlistIds.includes(product.id);
+                      return (
+                        <StaggerItem key={product.id} className="h-full">
+                          <TiltShowcaseCard className="h-full">
+                            <article className="group h-full atelier-panel overflow-hidden flex flex-col justify-between hover:border-[#C8A45D] transition-colors atelier-card-shadow">
+                              <div className="relative">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenProduct(product, cardSelectedColor)}
+                                  className="text-left block w-full overflow-hidden"
+                                >
+                                  <MediaImage
+                                    src={cardImages[0] || product.images[0]}
+                                    secondarySrc={cardImages[1] || product.images[1]}
+                                    alt={lang === 'bn' ? product.titleBn : product.titleEn}
+                                    aspectClass="aspect-[4/3] sm:aspect-[4/5]"
+                                    surface="ivory"
+                                    zoomOnHover
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleWishlist(product.id)}
+                                  aria-label={
+                                    wishlisted
+                                      ? t(lang, 'removeFromWishlist')
+                                      : t(lang, 'addToWishlist')
+                                  }
+                                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-[#FAF7F0]/90 border border-[#11110F]/12 flex items-center justify-center text-[#11110F] hover:border-[#C8A45D] transition-colors shadow-sm"
+                                >
+                                  <Heart
+                                    className={`w-4 h-4 ${
+                                      wishlisted ? 'fill-[#C8A45D] text-[#C8A45D]' : ''
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+
+                              <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-4">
+                                <div className="space-y-1.5">
+                                  <div className="text-[11px] uppercase tracking-wider text-[#5A5750] flex flex-wrap items-center gap-2 font-sans-ui">
+                                    <span>
+                                      {cat ? (lang === 'bn' ? cat.nameBn : cat.nameEn) : 'FUGLU'}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span
+                                      className={
+                                        totalStock > 0
+                                          ? 'text-[#8F6E2C] font-semibold'
+                                          : 'text-red-700 font-semibold'
+                                      }
+                                    >
+                                      {totalStock > 0 ? t(lang, 'inStock') : t(lang, 'outOfStock')}
+                                    </span>
+                                    {discountPercent > 0 && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-mono-num text-[#11110F] font-semibold">
+                                          -{discountPercent}%
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenProduct(product, cardSelectedColor)}
+                                    className="text-left font-display text-xl font-semibold text-[#11110F] group-hover:text-[#8F6E2C] transition-colors leading-snug block"
+                                  >
+                                    {lang === 'bn' ? product.titleBn : product.titleEn}
+                                  </button>
+                                  <p className="text-xs text-[#5A5750] line-clamp-1">
+                                    {lang === 'bn' ? product.subtitleBn : product.subtitleEn}
+                                  </p>
+                                  {cardColors.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                      {cardColors.slice(0, 6).map((opt) => {
+                                        const isSelected =
+                                          cardSelectedColor?.toLowerCase() === opt.name.toLowerCase();
+                                        const hasStock = isColorInStock(product, opt.name, categories);
+                                        return (
+                                          <button
+                                            key={opt.name}
+                                            type="button"
+                                            title={lang === 'bn' && opt.nameBn ? opt.nameBn : opt.name}
+                                            aria-label={opt.name}
+                                            onClick={() =>
+                                              setCardColorMap((prev) => ({
+                                                ...prev,
+                                                [product.id]: opt.name,
+                                              }))
+                                            }
+                                            className={`w-5 h-5 rounded-full border transition-transform ${
+                                              isSelected
+                                                ? 'border-[#11110F] ring-2 ring-[#C8A45D] scale-110'
+                                                : 'border-[#11110F]/25 hover:scale-105'
+                                            } ${!hasStock ? 'opacity-45' : ''}`}
+                                            style={{ backgroundColor: opt.hex || '#8F6E2C' }}
+                                          />
+                                        );
+                                      })}
+                                      {cardSelectedColor && (
+                                        <span className="text-[11px] text-[#5A5750] ml-1 truncate">
+                                          {cardSelectedColor}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center justify-between gap-3 pt-3.5 border-t border-[#11110F]/10">
+                                  <div className="flex items-baseline gap-2">
+                                    <span className="font-mono-num text-base font-semibold text-[#11110F]">
+                                      {formatBDT(product.priceBDT, lang)}
+                                    </span>
+                                    {hasDiscount && product.compareAtPriceBDT && (
+                                      <span className="font-mono-num text-xs text-[#5A5750] line-through">
+                                        {formatBDT(product.compareAtPriceBDT, lang)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={totalStock <= 0}
+                                    onClick={() => {
+                                      if (product.variants.length > 1 || cardColors.length > 1) {
+                                        handleOpenProduct(product, cardSelectedColor);
+                                      } else {
+                                        const v = product.variants[0];
+                                        if (v) {
+                                          handleAddToCart(
+                                            product,
+                                            v.id,
+                                            1,
+                                            false,
+                                            undefined,
+                                            cardSelectedColor
+                                          );
+                                        }
+                                      }
+                                    }}
+                                    className="px-3.5 py-2 rounded-lg bg-[#11110F] text-[#F3EEE3] hover:bg-[#C8A45D] hover:text-[#11110F] text-xs font-semibold transition-colors disabled:opacity-40 whitespace-nowrap"
+                                  >
+                                    {product.variants.length > 1 || cardColors.length > 1
+                                      ? t(lang, 'selectVariant')
+                                      : t(lang, 'addToCart')}
+                                  </button>
+                                </div>
+                              </div>
+                            </article>
+                          </TiltShowcaseCard>
+                        </StaggerItem>
+                      );
+                    })}
+                  </StaggerGroup>
+                </SectionReveal>
+                </div>
+              </section>
+
+              {/* Editorial Brand Story Card */}
+              <SectionReveal className="max-w-7xl mx-auto px-5 sm:px-6 pb-16 pt-14">
+                <div className="atelier-panel p-7 sm:p-10 lg:p-12 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start atelier-card-shadow">
+                  <div className="lg:col-span-6 space-y-5">
+                    <div className="text-[11px] uppercase tracking-[0.18em] text-[#8F6E2C] font-sans-ui font-semibold">
+                      {lang === 'bn' ? activeCms.storyEyebrowBn : activeCms.storyEyebrowEn}
+                    </div>
+                    <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-[#11110F]">
+                      {lang === 'bn' ? activeCms.storyTitleBn : activeCms.storyTitleEn}
+                    </h2>
+                    <p className="text-sm text-[#5A5750] leading-relaxed max-w-xl">
+                      {lang === 'bn' ? activeCms.storyBodyBn : activeCms.storyBodyEn}
+                    </p>
+                    <div className="pt-2 flex flex-wrap items-center gap-5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('about')}
+                        className="text-[#8F6E2C] hover:text-[#11110F] inline-flex items-center gap-1.5 font-semibold transition-colors"
+                      >
+                        <span>{t(lang, 'navAbout')}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('shipping')}
+                        className="text-[#5A5750] hover:text-[#11110F] transition-colors"
+                      >
+                        {t(lang, 'shippingTitle')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('returns')}
+                        className="text-[#5A5750] hover:text-[#11110F] transition-colors"
+                      >
+                        {t(lang, 'returnsTitle')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-6 border-t lg:border-t-0 lg:border-l border-[#11110F]/10 pt-6 lg:pt-0 lg:pl-10 text-sm">
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-[#11110F]">
+                        {lang === 'bn' ? 'সারা বাংলাদেশে ডেলিভারি' : 'Nationwide Delivery'}
+                      </div>
+                      <p className="text-xs text-[#5A5750] leading-relaxed">
+                        {lang === 'bn'
+                          ? `ঢাকায় ${formatBDT(activeCms.dhakaDeliveryFee, lang)} এবং ঢাকার বাইরে ${formatBDT(activeCms.outsideDhakaDeliveryFee, lang)} (৳ ${activeCms.freeShippingThreshold.toLocaleString()}+ অর্ডারে ফ্রি)।`
+                          : `Inside Dhaka ${formatBDT(activeCms.dhakaDeliveryFee, lang)} and outside Dhaka ${formatBDT(activeCms.outsideDhakaDeliveryFee, lang)} (free over ${formatBDT(activeCms.freeShippingThreshold, lang)}).`}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-[#11110F]">
+                        {lang === 'bn' ? 'উপলব্ধ পেমেন্ট মাধ্যম' : 'Available Payment Options'}
+                      </div>
+                      <p className="text-xs text-[#5A5750] leading-relaxed">
+                        {(['cod', 'bkash', 'nagad', 'rocket', 'card'] as const)
+                          .filter((k) => activeCms.paymentConfig.methods?.[k]?.enabled)
+                          .map((k) =>
+                            lang === 'bn'
+                              ? activeCms.paymentConfig.methods[k].displayNameBn
+                              : activeCms.paymentConfig.methods[k].displayNameEn
+                          )
+                          .join(' · ')}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-[#11110F]">
+                        {lang === 'bn' ? 'অর্ডার ট্র্যাকিং ও ইনভয়েস' : 'Order Lookup & Invoice'}
+                      </div>
+                      <p className="text-xs text-[#5A5750] leading-relaxed">
+                        {lang === 'bn'
+                          ? 'অর্ডার নম্বর দিয়ে তাৎক্ষণিক স্ট্যাটাস যাচাই ও প্রিন্টেবল ইনভয়েস সুবিধা।'
+                          : 'Track orders directly by order number with visual timelines and printable invoices.'}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-[#11110F]">
+                        {lang === 'bn' ? 'ক্রেতা সহায়তা' : 'Shopper Support'}
+                      </div>
+                      <p className="text-xs text-[#5A5750] leading-relaxed">
+                        {lang === 'bn'
+                          ? 'কন্টাক্ট ফর্ম, সরাসরি ফেসবুক পেইজ এবং লাইভ ক্যাটালগ AI অ্যাসিস্ট্যান্ট।'
+                          : 'Inquiry desk, official Facebook page, and live FUGLU AI Concierge.'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </SectionReveal>
+            </>
+          )}
+
+          {/* SHOP CATALOG WITH SMART NESTED FILTERS */}
+          {route === 'shop' && (
+            <section className="max-w-7xl mx-auto px-5 sm:px-6 py-10 sm:py-12 space-y-6">
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-[#11110F]/12 pb-6">
+                <div className="space-y-1.5">
+                  <div className="text-[11px] uppercase tracking-[0.18em] text-[#8F6E2C] font-sans-ui font-semibold">
+                    FUGLU COLLECTION · {lang === 'bn' ? 'বুটিক ক্যাটালগ' : 'Boutique Catalog'}
+                  </div>
+                  <div className="flex items-baseline gap-3">
+                    <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#11110F]">
+                      {t(lang, 'navShop')}
+                    </h1>
+                    <span className="font-mono-num text-xs text-[#5A5750]">
+                      ({filteredProducts.length})
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5 w-full md:w-auto">
+                  <div className="relative flex-1 sm:w-64">
+                    <Search className="w-4 h-4 text-[#5A5750] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={t(lang, 'searchPlaceholder')}
+                      aria-label={t(lang, 'searchPlaceholder')}
+                      className="atelier-input w-full pl-10 pr-4 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="relative">
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#8F6E2C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      aria-label="Sort products"
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as SortOption)}
+                      className="atelier-input w-full sm:w-auto pl-9 pr-5 py-2.5 text-xs"
+                    >
+                      <option value="featured">{t(lang, 'sortFeatured')}</option>
+                      <option value="newest">{t(lang, 'sortNewest')}</option>
+                      <option value="price_asc">{t(lang, 'sortPriceAsc')}</option>
+                      <option value="price_desc">{t(lang, 'sortPriceDesc')}</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFiltersDrawerOpen((v) => !v)}
+                    className="atelier-btn-secondary px-3.5 py-2.5 text-xs inline-flex items-center gap-2 lg:hidden"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#8F6E2C]" />
+                    <span>{lang === 'bn' ? 'ফিল্টার' : 'Filters'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Primary Category Pills */}
+              <div className="space-y-3">
+                <div className="flex overflow-x-auto gap-2 pb-1 no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategoryId('all');
+                      setSelectedSubcategoryId('all');
+                      if (window.location.pathname !== '/shop') {
+                        window.history.pushState({ route: 'shop' }, '', '/shop');
+                      }
+                    }}
+                    className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      selectedCategoryId === 'all'
+                        ? 'bg-[#11110F] text-[#C8A45D]'
+                        : 'bg-[#FAF7F0] border border-[#11110F]/12 text-[#5A5750] hover:text-[#11110F]'
+                    }`}
+                  >
+                    {t(lang, 'allCategories')}
+                  </button>
+                  {topCategories.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategoryId(c.id);
+                        setSelectedSubcategoryId('all');
+                        if (c.id !== 'cat-footwear') setSelectedSize('all');
+                        const targetPath = c.slug
+                          ? `/category/${encodeURIComponent(c.slug)}`
+                          : '/shop';
+                        if (window.location.pathname !== targetPath) {
+                          window.history.pushState({ route: 'shop', categoryId: c.id }, '', targetPath);
+                        }
+                      }}
+                      className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        selectedCategoryId === c.id
+                          ? 'bg-[#11110F] text-[#C8A45D]'
+                          : 'bg-[#FAF7F0] border border-[#11110F]/12 text-[#5A5750] hover:text-[#11110F]'
+                      }`}
+                    >
+                      {lang === 'bn' ? c.nameBn : c.nameEn}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Nested Subcategory Chips */}
+                {shopSubcategories.length > 0 && (
+                  <div className="flex overflow-x-auto gap-2 pb-1 no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSubcategoryId('all')}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${
+                        selectedSubcategoryId === 'all'
+                          ? 'bg-[#C8A45D] border-[#C8A45D] text-[#11110F]'
+                          : 'bg-[#FFFFFF] border-[#11110F]/12 text-[#5A5750] hover:text-[#11110F]'
+                      }`}
+                    >
+                      {t(lang, 'allSubcategories')}
+                    </button>
+                    {shopSubcategories.map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setSelectedSubcategoryId(sub.id)}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 border transition-colors ${
+                          selectedSubcategoryId === sub.id
+                            ? 'bg-[#C8A45D] border-[#C8A45D] text-[#11110F] font-semibold'
+                            : 'bg-[#FFFFFF] border-[#11110F]/12 text-[#5A5750] hover:text-[#11110F]'
+                        }`}
+                      >
+                        {lang === 'bn' ? sub.nameBn : sub.nameEn}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-7 items-start">
+                {/* Filter Controls Panel (Collapsible on Mobile, Sticky Sidebar on Desktop) */}
+                <aside
+                  className={`${
+                    filtersDrawerOpen ? 'block' : 'hidden'
+                  } lg:block lg:sticky lg:top-24 atelier-panel p-5 space-y-5`}
+                >
+                  <div className="flex items-center justify-between border-b border-[#11110F]/10 pb-3">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[#11110F]">
+                      {lang === 'bn' ? 'স্মার্ট ফিল্টার' : 'Smart Filters'}
+                    </span>
+                    {hasActiveShopFilters && (
+                      <button
+                        type="button"
+                        onClick={resetShopFilters}
+                        className="text-[11px] text-[#8F6E2C] font-semibold hover:underline"
+                      >
+                        {lang === 'bn' ? 'সব রিসেট' : 'Clear All'}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Price Range */}
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5A5750]">
+                      {lang === 'bn' ? 'মূল্য পরিসীমা (BDT)' : 'Price Range (BDT)'}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Min ৳"
+                        value={minPriceInput}
+                        onChange={(e) => setMinPriceInput(e.target.value)}
+                        className="atelier-input text-xs py-1.5 font-mono-num"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Max ৳"
+                        value={maxPriceInput}
+                        onChange={(e) => setMaxPriceInput(e.target.value)}
+                        className="atelier-input text-xs py-1.5 font-mono-num"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Conditional Shoe Size Filter (Shown only when All or Shoes selected) */}
+                  {showShoeSizeFilter && availableShoeSizes.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5A5750]">
+                        {lang === 'bn' ? 'জুতার সাইজ (Shoes Size)' : 'Shoe Size'}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {availableShoeSizes.map((sz) => {
+                          const active = selectedSize === sz;
+                          return (
+                            <button
+                              key={sz}
+                              type="button"
+                              onClick={() => setSelectedSize(active ? 'all' : sz)}
+                              className={`px-2.5 py-1 rounded text-[11px] font-mono-num border transition-colors ${
+                                active
+                                  ? 'bg-[#11110F] border-[#11110F] text-[#C8A45D]'
+                                  : 'bg-[#F3EEE3] border-[#11110F]/12 text-[#11110F] hover:border-[#C8A45D]'
+                              }`}
+                            >
+                              {sz}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Color Filter */}
+                  {availableColors.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5A5750]">
+                        {lang === 'bn' ? 'রং (Color)' : 'Color'}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {availableColors.map((col) => {
+                          const active = selectedColor === col;
+                          return (
+                            <button
+                              key={col}
+                              type="button"
+                              onClick={() => setSelectedColor(active ? 'all' : col)}
+                              className={`px-2.5 py-1 rounded text-[11px] border transition-colors ${
+                                active
+                                  ? 'bg-[#11110F] border-[#11110F] text-[#C8A45D]'
+                                  : 'bg-[#F3EEE3] border-[#11110F]/12 text-[#11110F] hover:border-[#C8A45D]'
+                              }`}
+                            >
+                              {col}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Tag Filter */}
+                  {availableTags.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5A5750]">
+                        {lang === 'bn' ? 'ট্যাগ' : 'Style Tags'}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {availableTags.map((tg) => {
+                          const active = selectedTag === tg;
+                          return (
+                            <button
+                              key={tg}
+                              type="button"
+                              onClick={() => setSelectedTag(active ? 'all' : tg)}
+                              className={`px-2.5 py-1 rounded text-[11px] border transition-colors ${
+                                active
+                                  ? 'bg-[#C8A45D] border-[#C8A45D] text-[#11110F] font-semibold'
+                                  : 'bg-[#F3EEE3] border-[#11110F]/10 text-[#5A5750] hover:text-[#11110F]'
+                              }`}
+                            >
+                              #{tg}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* In-Stock Toggle */}
+                  <label className="flex items-center gap-2.5 pt-2 border-t border-[#11110F]/10 text-xs text-[#11110F] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={inStockOnly}
+                      onChange={(e) => setInStockOnly(e.target.checked)}
+                      className="accent-[#C8A45D]"
+                    />
+                    <span>{lang === 'bn' ? 'শুধুমাত্র স্টকে থাকা পণ্য' : 'In Stock Only'}</span>
+                  </label>
+                </aside>
+
+                {/* Filtered Catalog Grid */}
+                <div>
+                  {filteredProducts.length === 0 ? (
+                    <div className="py-16 px-6 text-center atelier-panel space-y-4">
+                      <p className="text-sm text-[#5A5750]">
+                        {lang === 'bn'
+                          ? 'এই ক্যাটাগরি বা ফিল্টারে কোনো পণ্য পাওয়া যায়নি।'
+                          : 'No pieces match your current filters.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={resetShopFilters}
+                        className="atelier-btn-secondary px-5 py-2.5 text-xs"
+                      >
+                        {lang === 'bn' ? 'সব ফিল্টার রিসেট করুন' : 'Clear All Filters'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+                      {filteredProducts.map((product) => {
+                        const cat = categoryMap.get(product.categoryId);
+                        const totalStock = getTotalProductStock(product);
+                        const cardColors = getProductColorOptions(product, categories);
+                        const cardSelectedColor = cardColorMap[product.id] || cardColors[0]?.name;
+                        const cardImages = getImagesForProductColor(product, cardSelectedColor, categories);
+                        const hasDiscount = Boolean(
+                          product.compareAtPriceBDT && product.compareAtPriceBDT > product.priceBDT
+                        );
+                        const wishlisted = wishlistIds.includes(product.id);
+                        return (
+                          <TiltShowcaseCard key={product.id} className="h-full">
+                            <article className="group h-full atelier-panel overflow-hidden flex flex-col justify-between hover:border-[#C8A45D] transition-colors atelier-card-shadow">
+                              <div className="relative">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenProduct(product, cardSelectedColor)}
+                                  className="text-left block w-full overflow-hidden"
+                                >
+                                  <MediaImage
+                                    src={cardImages[0] || product.images[0]}
+                                    secondarySrc={cardImages[1] || product.images[1]}
+                                    alt={lang === 'bn' ? product.titleBn : product.titleEn}
+                                    aspectClass="aspect-[4/3] sm:aspect-[4/5]"
+                                    surface="ivory"
+                                    zoomOnHover
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleWishlist(product.id)}
+                                  aria-label={
+                                    wishlisted
+                                      ? t(lang, 'removeFromWishlist')
+                                      : t(lang, 'addToWishlist')
+                                  }
+                                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-[#FAF7F0]/90 border border-[#11110F]/12 flex items-center justify-center text-[#11110F] hover:border-[#C8A45D] transition-colors shadow-sm"
+                                >
+                                  <Heart
+                                    className={`w-4 h-4 ${
+                                      wishlisted ? 'fill-[#C8A45D] text-[#C8A45D]' : ''
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+                              <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                                <div className="space-y-1.5">
+                                  <div className="text-[11px] uppercase tracking-wider text-[#5A5750] flex items-center gap-2 font-sans-ui">
+                                    <span>
+                                      {cat ? (lang === 'bn' ? cat.nameBn : cat.nameEn) : 'FUGLU'}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span
+                                      className={
+                                        totalStock > 0
+                                          ? 'text-[#8F6E2C] font-semibold'
+                                          : 'text-red-700 font-semibold'
+                                      }
+                                    >
+                                      {totalStock > 0
+                                        ? `${t(lang, 'inStock')} (${totalStock})`
+                                        : t(lang, 'outOfStock')}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenProduct(product, cardSelectedColor)}
+                                    className="text-left font-display text-xl font-semibold text-[#11110F] group-hover:text-[#8F6E2C] transition-colors leading-snug block"
+                                  >
+                                    {lang === 'bn' ? product.titleBn : product.titleEn}
+                                  </button>
+                                  <p className="text-xs text-[#5A5750] line-clamp-1">
+                                    {lang === 'bn' ? product.subtitleBn : product.subtitleEn}
+                                  </p>
+                                  {cardColors.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                      {cardColors.slice(0, 6).map((opt) => {
+                                        const isSelected =
+                                          cardSelectedColor?.toLowerCase() === opt.name.toLowerCase();
+                                        const hasStock = isColorInStock(product, opt.name, categories);
+                                        return (
+                                          <button
+                                            key={opt.name}
+                                            type="button"
+                                            title={lang === 'bn' && opt.nameBn ? opt.nameBn : opt.name}
+                                            aria-label={opt.name}
+                                            onClick={() =>
+                                              setCardColorMap((prev) => ({
+                                                ...prev,
+                                                [product.id]: opt.name,
+                                              }))
+                                            }
+                                            className={`w-5 h-5 rounded-full border transition-transform ${
+                                              isSelected
+                                                ? 'border-[#11110F] ring-2 ring-[#C8A45D] scale-110'
+                                                : 'border-[#11110F]/25 hover:scale-105'
+                                            } ${!hasStock ? 'opacity-45' : ''}`}
+                                            style={{ backgroundColor: opt.hex || '#8F6E2C' }}
+                                          />
+                                        );
+                                      })}
+                                      {cardSelectedColor && (
+                                        <span className="text-[11px] text-[#5A5750] ml-1 truncate">
+                                          {cardSelectedColor}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center justify-between gap-3 pt-3.5 border-t border-[#11110F]/10">
+                                  <div className="flex items-baseline gap-2">
+                                    <span className="font-mono-num text-base font-semibold text-[#11110F]">
+                                      {formatBDT(product.priceBDT, lang)}
+                                    </span>
+                                    {hasDiscount && product.compareAtPriceBDT && (
+                                      <span className="font-mono-num text-xs text-[#5A5750] line-through">
+                                        {formatBDT(product.compareAtPriceBDT, lang)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenProduct(product, cardSelectedColor)}
+                                    className="atelier-btn-primary px-4 py-2 text-xs whitespace-nowrap"
+                                  >
+                                    {t(lang, 'selectVariant')}
+                                  </button>
+                                </div>
+                              </div>
+                            </article>
+                          </TiltShowcaseCard>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* WISHLIST ROUTE */}
+          {route === 'wishlist' && (
+            <section className="max-w-7xl mx-auto px-5 sm:px-6 py-12 space-y-8">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#11110F]/12 pb-5">
+                <div className="space-y-1">
+                  <div className="text-[11px] uppercase tracking-[0.18em] text-[#8F6E2C] font-sans-ui font-semibold">
+                    FUGLU COLLECTION · {t(lang, 'navWishlist')}
+                  </div>
+                  <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#11110F]">
+                    {t(lang, 'wishlistTitle')} ({wishlistProducts.length})
+                  </h1>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('shop')}
+                  className="atelier-btn-secondary px-4 py-2 text-xs"
+                >
+                  {t(lang, 'continueShopping')}
+                </button>
+              </div>
+
+              {wishlistProducts.length === 0 ? (
+                <div className="atelier-panel py-16 px-6 text-center space-y-4">
+                  <Heart className="w-10 h-10 text-[#C8A45D] mx-auto" />
+                  <p className="text-sm text-[#5A5750]">{t(lang, 'wishlistEmpty')}</p>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('shop')}
+                    className="atelier-btn-primary px-6 py-2.5 text-xs"
+                  >
+                    {t(lang, 'exploreCollection')}
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {wishlistProducts.map((product) => {
+                    const cardColors = getProductColorOptions(product, categories);
+                    const cardSelectedColor = cardColorMap[product.id] || cardColors[0]?.name;
+                    const cardImages = getImagesForProductColor(product, cardSelectedColor, categories);
+                    return (
+                    <article
+                      key={product.id}
+                      className="atelier-panel overflow-hidden flex flex-col justify-between atelier-card-shadow"
+                    >
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenProduct(product, cardSelectedColor)}
+                          className="block w-full text-left"
+                        >
+                          <MediaImage
+                            src={cardImages[0] || product.images[0]}
+                            alt={lang === 'bn' ? product.titleBn : product.titleEn}
+                            aspectClass="aspect-[4/3] sm:aspect-[4/5]"
+                            surface="ivory"
+                            zoomOnHover
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleWishlist(product.id)}
+                          aria-label={t(lang, 'removeFromWishlist')}
+                          className="absolute top-3 right-3 w-9 h-9 rounded-full bg-[#FAF7F0] border border-[#11110F]/15 flex items-center justify-center text-[#11110F]"
+                        >
+                          <Heart className="w-4 h-4 fill-[#C8A45D] text-[#C8A45D]" />
+                        </button>
+                      </div>
+                      <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                        <div className="space-y-1.5">
+                          <h2 className="font-display text-lg font-semibold text-[#11110F]">
+                            {lang === 'bn' ? product.titleBn : product.titleEn}
+                          </h2>
+                          <p className="text-xs text-[#5A5750] line-clamp-1">
+                            {lang === 'bn' ? product.subtitleBn : product.subtitleEn}
+                          </p>
+                          {cardColors.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              {cardColors.slice(0, 6).map((opt) => {
+                                const isSelected =
+                                  cardSelectedColor?.toLowerCase() === opt.name.toLowerCase();
+                                return (
+                                  <button
+                                    key={opt.name}
+                                    type="button"
+                                    title={lang === 'bn' && opt.nameBn ? opt.nameBn : opt.name}
+                                    aria-label={opt.name}
+                                    onClick={() =>
+                                      setCardColorMap((prev) => ({
+                                        ...prev,
+                                        [product.id]: opt.name,
+                                      }))
+                                    }
+                                    className={`w-4 h-4 rounded-full border transition-transform ${
+                                      isSelected
+                                        ? 'border-[#11110F] ring-2 ring-[#C8A45D] scale-110'
+                                        : 'border-[#11110F]/25'
+                                    }`}
+                                    style={{ backgroundColor: opt.hex || '#8F6E2C' }}
+                                  />
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between pt-3 border-t border-[#11110F]/10">
+                          <span className="font-mono-num text-base font-semibold text-[#11110F]">
+                            {formatBDT(product.priceBDT, lang)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenProduct(product, cardSelectedColor)}
+                            className="atelier-btn-primary px-4 py-2 text-xs"
+                          >
+                            {t(lang, 'selectVariant')}
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto px-6 py-20 text-center text-sm text-[#5A5750]">
+                {lang === 'bn' ? 'লোড হচ্ছে...' : 'Loading view...'}
+              </div>
+            }
+          >
+            {route === 'promo' && (
+              <PromoLandingView
+                promoPages={promoPages}
+                products={products}
+                lang={lang}
+                onOrderPromoProduct={(prod, promoPageId) => {
+                  const v = prod.variants[0];
+                  if (v) handleAddToCart(prod, v.id, 1, true, promoPageId);
+                }}
+              />
+            )}
+
+            {(route === 'about' ||
+              route === 'faq' ||
+              route === 'contact' ||
+              route === 'shipping' ||
+              route === 'returns' ||
+              route === 'privacy' ||
+              route === 'terms' ||
+              route === 'track') && (
+              <StaticInfoPages
+                section={route}
+                cms={activeCms}
+                lang={lang}
+                customerUid={authUser?.uid || null}
+              />
+            )}
+
+            {route === 'account' && (
+              <CustomerPortal
+                key={customer?.id || 'guest'}
+                lang={lang}
+                customer={customer}
+                authUser={authUser}
+                customerOrders={customerOrders}
+                wishlistProducts={wishlistProducts}
+                onOpenProduct={handleOpenProduct}
+                onToggleWishlist={handleToggleWishlist}
+                onProfileUpdated={(updated) => setCustomer(updated)}
+                onLogout={handleLogout}
+              />
+            )}
+
+            {route === 'admin' && (
+              <AdminPortal
+                lang={lang}
+                authUser={authUser}
+                isAdmin={isAdminUser}
+                adminName={adminName}
+                onAdminLogout={handleLogout}
+                onStorefrontDataChanged={handleStorefrontDataChanged}
+                onPreviewCmsDraft={(draft) => {
+                  setPreviewCmsDraft(draft);
+                  navigateTo('home');
+                }}
+              />
+            )}
+            {route === 'not_found' && (
+              <section className="max-w-3xl mx-auto px-6 py-24 text-center space-y-6">
+                <div className="text-[11px] uppercase tracking-[0.22em] text-[#8F6E2C] font-sans-ui font-semibold">
+                  FUGLU COLLECTION · 404
+                </div>
+                <h1 className="font-display text-3xl sm:text-5xl font-semibold text-[#11110F]">
+                  {lang === 'bn' ? 'পৃষ্ঠাটি খুঁজে পাওয়া যায়নি' : 'Page Not Found'}
+                </h1>
+                <p className="text-sm text-[#5A5750] max-w-md mx-auto leading-relaxed">
+                  {lang === 'bn'
+                    ? 'আপনি যে লিংকটি খুঁজছেন তা সরানো হয়েছে বা সঠিক নয়। অনুগ্রহ করে হোমপেইজ অথবা ক্যাটালগ থেকে আপনার পছন্দের পণ্য দেখুন।'
+                    : 'The page or piece you requested could not be found. Return to the boutique home or explore our active catalog.'}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('home')}
+                    className="atelier-btn-primary px-6 py-3 text-sm"
+                  >
+                    {t(lang, 'navHome')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('shop')}
+                    className="atelier-btn-secondary px-6 py-3 text-sm"
+                  >
+                    {t(lang, 'navShop')}
+                  </button>
+                </div>
+              </section>
+            )}
+          </Suspense>
+        </main>
+
+        {/* Midnight Editorial Footer (~30% Dark Anchor) */}
+        <footer className="no-print border-t border-[#C8A45D]/20 bg-[#11110F] text-[#F3EEE3] mt-16">
+          <div className="max-w-7xl mx-auto px-6 py-14 grid grid-cols-1 md:grid-cols-12 gap-10 text-sm">
+            <div className="space-y-4 md:col-span-6">
+              <div className="flex items-center gap-3.5">
+                <BrandLogoMark
+                  logoImageUrl={activeCms.logoImageUrl}
+                  brandName="FUGLU COLLECTION"
+                  logoText={activeCms.logoText}
+                  size="lg"
+                  shape="crest"
+                />
+                <div>
+                  <div className="font-serif-brand text-2xl font-semibold tracking-[0.14em] text-[#C8A45D]">
+                    FUGLU COLLECTION
+                  </div>
+                  <div className="text-[11px] font-serif-brand italic text-[#B7B0A4]">
+                    {activeCms.taglineEn || 'Elegance in Every Thread'}
+                  </div>
+                </div>
+              </div>
+              <p className="text-xs text-[#B7B0A4] max-w-md leading-relaxed">
+                {lang === 'bn' ? activeCms.footerTaglineBn : activeCms.footerTaglineEn}
+              </p>
+              <div className="flex flex-wrap items-center gap-5 pt-1 text-xs text-[#C8A45D]">
+                {isValidPublicHttpUrl(activeCms.socialLinks.facebookUrl) && (
+                  <a
+                    href={activeCms.socialLinks.facebookUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-[#D7B673] hover:underline transition-colors"
+                  >
+                    Facebook
+                  </a>
+                )}
+                {isValidPublicHttpUrl(activeCms.socialLinks.instagramUrl) && (
+                  <a
+                    href={activeCms.socialLinks.instagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-[#D7B673] hover:underline transition-colors"
+                  >
+                    Instagram
+                  </a>
+                )}
+                {activeCms.socialLinks.whatsappNumber && (
+                  <a
+                    href={`https://wa.me/${activeCms.socialLinks.whatsappNumber.replace(/[^0-9]/g, '')}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-[#D7B673] hover:underline transition-colors"
+                  >
+                    WhatsApp
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-3 text-xs md:col-span-3">
+              <div className="text-[11px] uppercase tracking-[0.18em] text-[#C8A45D] font-sans-ui font-semibold">
+                {lang === 'bn' ? 'নেভিগেশন' : 'Boutique Links'}
+              </div>
+              <div className="flex flex-col gap-2.5 text-[#B7B0A4] items-start">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('shop')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'navShop')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('wishlist')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'navWishlist')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('promo')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'navPromo')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('track')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'navTrack')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('about')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'navAbout')}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3 text-xs md:col-span-3">
+              <div className="text-[11px] uppercase tracking-[0.18em] text-[#C8A45D] font-sans-ui font-semibold">
+                {lang === 'bn' ? 'সহায়তা ও নীতিমালা' : 'Support & Policies'}
+              </div>
+              <div className="flex flex-col gap-2.5 text-[#B7B0A4] items-start">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('shipping')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'shippingTitle')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('returns')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'returnsTitle')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('faq')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'faqTitle')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('contact')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'contactTitle')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('privacy')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'privacyTitle')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('terms')}
+                  className="hover:text-[#F3EEE3] transition-colors"
+                >
+                  {t(lang, 'termsTitle')}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-[#F3EEE3]/10 px-6 py-5 max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-[#B7B0A4]">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                © {new Date().getFullYear()} FUGLU COLLECTION · Elegance in Every Thread
+              </span>
+              <span className="text-[#F3EEE3]/20" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const next: TrackingConsentMode =
+                    trackingConsent === 'granted' ? 'essential' : 'granted';
+                  setTrackingConsent(next);
+                  setTrackingConsentState(next);
+                  if (next === 'granted') {
+                    initClientTrackingScripts(trackingConfig);
+                  }
+                }}
+                className="text-[11px] text-[#B7B0A4]/80 hover:text-[#C8A45D] transition-colors"
+              >
+                {lang === 'bn'
+                  ? `কুকি পছন্দ: ${trackingConsent === 'granted' ? 'স্ট্যান্ডার্ড' : 'শুধুমাত্র আবশ্যক'}`
+                  : `Privacy: ${trackingConsent === 'granted' ? 'Standard Analytics' : 'Essential Only'}`}
+              </button>
+              <span className="text-[#F3EEE3]/20" aria-hidden="true">·</span>
+              <a
+                href="/admin/login"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('admin');
+                }}
+                className="text-[11px] text-[#B7B0A4]/60 hover:text-[#C8A45D] transition-colors"
+              >
+                {lang === 'bn' ? 'অ্যাডমিন অ্যাক্সেস' : 'Admin Access'}
+              </a>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLang((prev) => (prev === 'bn' ? 'en' : 'bn'))}
+              className="text-[#C8A45D] hover:text-[#D7B673] hover:underline transition-colors"
+            >
+              {lang === 'bn' ? 'Switch to English' : 'বাংলায় দেখুন'}
+            </button>
+          </div>
+        </footer>
+
+        <Suspense fallback={null}>
+          {activeProduct && (
+            <ProductDetailModal
+              product={activeProduct}
+              category={categoryMap.get(activeProduct.categoryId)}
+              categories={categories}
+              initialColor={modalInitialColor}
+              lang={lang}
+              isWishlisted={wishlistIds.includes(activeProduct.id)}
+              onToggleWishlist={handleToggleWishlist}
+              onClose={handleCloseProduct}
+              onAddToCart={(prod, variantId, quantity, buyNow, selectedColor) =>
+                handleAddToCart(prod, variantId, quantity, buyNow, undefined, selectedColor)
+              }
+            />
+          )}
+
+          {cartOpen && (
+            <CartDrawer
+              open={cartOpen}
+              items={cart}
+              cms={activeCms}
+              lang={lang}
+              onClose={() => setCartOpen(false)}
+              onUpdateQty={handleUpdateQty}
+              onRemoveItem={handleRemoveItem}
+              onProceedCheckout={() => {
+                setCartOpen(false);
+                const sub = cart.reduce((s, i) => s + i.unitPriceBDT * i.quantity, 0);
+                void trackStoreEvent({
+                  eventName: 'InitiateCheckout',
+                  valueBDT: sub,
+                  contentIds: cart.map((i) => i.productId),
+                  contentName: `${cart.length} items`,
+                  userEmail: customer?.email,
+                  userPhone: customer?.phone,
+                  externalId: authUser?.uid,
+                });
+                setCheckoutOpen(true);
+              }}
+            />
+          )}
+
+          {checkoutOpen && (
+            <CheckoutModal
+              open={checkoutOpen}
+              items={cart}
+              products={products}
+              cms={activeCms}
+              lang={lang}
+              customer={customer}
+              authUser={authUser}
+              onClose={() => setCheckoutOpen(false)}
+              onOrderSuccess={(ord) => {
+                setCart([]);
+                if (authUser) {
+                  setCustomerOrders((prev) => [ord, ...prev]);
+                }
+              }}
+            />
+          )}
+
+          {agentBEnabled && (
+            <AIConciergeWidget
+              lang={lang}
+              cms={activeCms}
+              customer={customer}
+              authUser={authUser}
+              products={products}
+              onOpenProduct={handleOpenProduct}
+            />
+          )}
+        </Suspense>
+      </div>
+    </MotionConfig>
+  );
+}

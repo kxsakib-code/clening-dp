@@ -1,0 +1,102 @@
+================================================================================
+FUGLU COLLECTION — 04. GO-LIVE CHECKLIST & TEST-MODE CLEANUP INVENTORY
+================================================================================
+
+Use this checklist before switching DNS and sending real customer traffic to your
+production domain.
+
+--------------------------------------------------------------------------------
+PART A: INVENTORY OF ALL `// TODO: REMOVE BEFORE PRODUCTION` CODE BLOCKS
+--------------------------------------------------------------------------------
+Temporary Test Mode fallbacks were added so the app can run offline inside
+Google AI Studio without live credentials. Search the repository for
+`TODO: REMOVE BEFORE PRODUCTION` and remove or disable these blocks before
+public launch:
+
+1. Temporary Local Store & Test Suite (DELETE FILES BEFORE FINAL HARDENING):
+   - src/lib/mockStore.ts          (Lines 1, 35, 48, 280, 339 — Demo Customer/Admin accounts, localStorage mock DB)
+   - src/lib/mockStore.test.ts     (Unit tests specifically covering mockStore.ts)
+   - workers/mockFallback.ts       (Line 1 — Offline regex/template AI replies for Agent A & Agent B)
+   - workers/mockFallback.test.ts  (Unit tests specifically covering mockFallback.ts)
+
+2. Frontend UI Demo Bypass Buttons & Test Context Props (REMOVE FALLBACKS):
+   - src/App.tsx
+     * Line 52:   mockStore import (`getMockSessionUser`, `setMockSessionRole`, `subscribeMockSession`)
+     * Line 222:  Restoring mock session on initial mount
+     * Line 254:  Mock session check inside logout handler
+     * Line 268:  Mock session listener subscription
+   - src/components/CustomerPortal.tsx
+     * Line 12:   `setMockSessionRole` import
+     * Line 403:  "Test Mode: Demo Customer Sign-In" button
+   - src/components/AdminPortal.tsx
+     * Line 59:   `mockStore` imports (`isMockUserObject`, `mockApplyAgentACommand`, `resetMockStore`, `setMockSessionRole`)
+     * Line 630:  `mockContext` payload inside `callAgentA`
+     * Line 925:  "Test Mode: Admin CMS" bypass button (CRITICAL TO REMOVE!)
+     * Line 1010: "Reset Mock Data" button in Admin header
+   - src/components/AIConciergeWidget.tsx
+     * Line 7:    `mockCreateSupportTicket`, `getMockState` imports
+     * Line 51:   `mockContext` catalog/order tracking payload sent to `/api/agent-b`
+     * Line 84:   Syncing escalated Agent B ticket into local `mockStore`
+
+3. Supabase & Storage Fallback Layers (REMOVE CATCH/MOCK FALLBACKS AFTER SUPABASE SETUP):
+   - src/lib/supabaseClient.ts
+     * Line 2:    `MockAuthUser` type import
+   - src/lib/supabaseStorage.ts
+     * Lines 2, 15, 39, 69: Local base64 Data URL fallback when Supabase Storage bucket is not provisioned
+   - src/lib/supabaseService.ts
+     * Lines 33, 67, 290, 308, 330, 442, 457, 573, 635, 649, 668, 675, 690, 711,
+       835, 847, 860, 879, 894, 917, 936, 1033, 1054, 1085, 1096, 1131, 1140,
+       1182, 1189, 1199, 1208, 1289, 1296, 1307, 1319, 1339, 1349, 1365, 1374,
+       1409, 1416, 1426: Fallbacks to `mockStore.ts` when Supabase URL/key is missing or queries fail.
+       (Once Supabase schema & RLS are applied, replace catch fallbacks with real error throws.)
+
+4. Cloudflare Worker & Local Dev Preview Fallbacks:
+   - workers/supabaseAuth.ts
+     * Lines 11, 37: Allows `mock-admin-token` ONLY when `env.ENABLE_MOCK_FALLBACK === 'true'`
+       (CRITICAL: In production Cloudflare Workers, NEVER set `ENABLE_MOCK_FALLBACK=true`!)
+   - workers/agentA.ts
+     * Lines 12, 57, 427: `buildMockAgentAResponse` fallback when `GEMINI_API_KEY` is missing & `ENABLE_MOCK_FALLBACK=true`
+   - workers/agentB.ts
+     * Lines 8, 21, 51, 190: `buildMockAgentBResponse` & `mockContext` fallback when `ENABLE_MOCK_FALLBACK=true`
+   - server.ts
+     * Line 48: Local dev fallback enabling mock mode when `GEMINI_API_KEY` / `SUPABASE_URL` are absent
+
+Quick Verification Command (Run before production build):
+  grep -rn "TODO: REMOVE BEFORE PRODUCTION" src workers server.ts
+
+--------------------------------------------------------------------------------
+PART B: PRE-LAUNCH PRODUCTION CHECKLIST
+--------------------------------------------------------------------------------
+[ ] 1. SUPABASE DATABASE & RLS
+    - Ran the complete SQL script from `01-supabase-configuration.txt`, PLUS `supabase/migrations/002_fuglu_master_enhancements.sql` and `supabase/migrations/003_security_and_scalability_hardening.sql` in order.
+    - Verified RLS is enabled on all tables in Supabase Table Editor (`public.admins` contains verified admin UID(s)).
+    - Verified `place_order_atomic`, `get_analytics_summary`, and `get_admin_order_analytics` are executable only by `service_role`.
+    - Verified Realtime publication `supabase_realtime` includes `product_stock`.
+    - Created public Storage bucket `fuglu-media` and applied admin-only upload policies.
+    - Enabled Google OAuth & Email Auth and added production domain to Redirect URLs.
+
+[ ] 2. SECRETS & ENVIRONMENT VARIABLES
+    - Verified `.env` is NOT committed to Git (`git status`).
+    - Cloudflare Pages has ONLY public `VITE_*` variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_ENABLE_MOCK_FALLBACK=false`, optional `VITE_META_PIXEL_ID`, `VITE_GTM_CONTAINER_ID`).
+    - Cloudflare Worker secrets set via `wrangler secret put`:
+      SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, GEMINI_API_KEY, META_PIXEL_ID, META_CAPI_ACCESS_TOKEN (and optional TURNSTILE_SECRET_KEY, SSLCZ_STORE_ID, SSLCZ_STORE_PASSWD, RESEND_API_KEY).
+    - Confirmed `ENVIRONMENT = "production"` and `ENABLE_MOCK_FALLBACK = "false"` in `wrangler.toml`.
+    - Confirmed `wrangler.toml` native rate limiter configuration:
+      `[[ratelimits]] name = "RATE_LIMITER" namespace_id = "1001" [ratelimits.simple] limit = 120 period = 60`.
+    - Verified in Cloudflare Dashboard (Workers & Pages -> Settings -> Bindings -> Rate Limiting) that `RATE_LIMITER` is bound and active (production fails closed with HTTP 503 if missing).
+
+[ ] 3. END-TO-END SMOKE TESTS ON LIVE DOMAIN
+    - Home (`/`) & Shop (`/shop`) load products & categories from `/api/storefront` and Supabase.
+    - Admin (`/admin`) rejects non-admin accounts and accepts users registered in `public.admins`.
+    - Uploading a product image in `/admin` stores a public CDN URL under `fuglu-media`.
+    - Placing a real COD test order via `POST /api/orders/place` atomically decrements `product_stock`, creates rows in `orders` + `order_tracking`, and is verifiable on `/track` with matching Order Number + Phone.
+    - Agent A (`/admin` -> AI & Agents) respects `agentConfig.agentA` permissions and high-risk approval confirmation.
+    - Agent B (bottom-right concierge chat) requires matching phone before sharing tracking details and creates a real `support_tickets` row when requesting human assistance.
+    - Meta Events Manager "Test Events" shows deduplicated Browser + Server events (`ViewContent`, `AddToCart`, `InitiateCheckout`, `Purchase`), and `META_TEST_EVENT_CODE` was deleted afterward.
+
+[ ] 4. BUILD & AUDIT SIGN-OFF
+    - `npm test` runs full suite (`src/lib/*.test.ts workers/*.test.ts`) with all 71 tests passing cleanly.
+    - `npm run lint` passes with zero errors.
+    - `npm run build` produces clean `dist/` bundle.
+    - `bun audit` / `npm audit` reports zero high/critical vulnerabilities.
+================================================================================

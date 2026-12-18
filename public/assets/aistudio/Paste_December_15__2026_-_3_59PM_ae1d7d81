@@ -1,0 +1,983 @@
+# DP FASHION — MASTER APPLICATION AUDIT, BUG FIX, REQUIREMENT COMPLETION & DEPLOYMENT READINESS
+
+Act as a Senior Software Architect, Senior Full-Stack Engineer, QA Lead, Application Security Engineer, and DevOps Engineer.
+
+Your task is to perform a complete, evidence-based audit of the existing DP Fashion application, fix all confirmed problems, complete missing or partially implemented approved functional requirements wherever possible, and prepare everything for the next deployment phase.
+
+**Do not merely produce an audit report. You are authorized to inspect, modify, implement, test, and improve the existing application within the approved project scope.**
+
+The user may not be available to answer questions during this task. Work autonomously using the existing codebase, project documentation, previous implementation decisions, available integrations, and actual application behavior. Do not waste time asking questions that can be answered through inspection.
+
+---
+
+## 1. PROJECT SCOPE — STRICTLY FOLLOW
+
+The current project is **DP Fashion**.
+
+The original client quotation contained two independent e-commerce websites. However, the subsequent approved project scope is DP Fashion only.
+
+Therefore:
+
+- Work exclusively on the DP Fashion application.
+- Do not build the second Fuglu Collection website.
+- Do not introduce a second store or tenant as a new deliverable.
+- Preserve the existing approved architecture and implementation decisions.
+- Do not redesign the architecture unnecessarily.
+- Do not introduce unnecessary dependencies, frameworks, paid services, or infrastructure.
+
+Approved existing technology direction:
+
+- AI Studio as the primary development workspace.
+- Supabase for database, authentication, and relevant backend services.
+- Cloudflare Workers for server-side APIs and integrations.
+- Existing frontend stack and application structure.
+
+The existing application and its current working features must be preserved.
+
+### Approved AI scope
+
+There must be exactly two AI agents:
+
+1. Customer Service Agent:
+   - Customer questions and automated replies.
+   - Product information.
+   - Product stock-availability responses.
+   - Relevant order/customer support based on authorized data access.
+
+2. Admin / Content / Database Agent:
+   - Permission-controlled administrative assistance.
+   - Authorized content management.
+   - Approved database operations.
+   - Administrative workflows with appropriate authorization and confirmation.
+
+AI-generated product images and promotional videos are NOT required in the current approved scope. Do not spend time implementing these features.
+
+Content upload and management must remain permission-controlled, with appropriate approval before publication where applicable.
+
+Wholesale functionality must remain inquiry-based. Do not implement a separate wholesale checkout system.
+
+---
+
+## 2. FIRST: VERIFY THE CURRENT WORKSPACE AND GITHUB BASELINE
+
+Before making changes:
+
+1. Inspect the complete current application workspace.
+2. Identify the actual project root and all relevant source directories.
+3. Inspect the existing GitHub synchronization state through the available AI Studio integration.
+4. Identify the latest available remote `main` branch snapshot and compare it with the current workspace if possible.
+5. Preserve all newer changes already present in the workspace.
+6. Do not overwrite newer remote or workspace changes.
+7. Do not assume that the previous commit is still the latest commit.
+8. Do not assume a local Git repository exists if the AI Studio environment does not provide one.
+
+Previously reported baseline commit:
+
+`f83a7323e632ebbcecda21a36dfd2bde27e1b99f`
+
+This is only a historical reference, not a guaranteed current baseline.
+
+If synchronization status cannot be independently verified, explicitly state that limitation.
+
+---
+
+## 3. COMPLETE APPLICATION-WIDE FUNCTIONAL AUDIT
+
+Inspect the entire application, not only the files modified in previous tasks.
+
+Audit:
+
+- Every frontend page.
+- Every route.
+- Every navigation item.
+- Every button and clickable element.
+- Every form and validation rule.
+- Every modal, drawer, dropdown, tab, and interactive component.
+- Every admin dashboard section.
+- Every customer-facing workflow.
+- Every API endpoint.
+- Every Cloudflare Worker.
+- Every Supabase database interaction.
+- Authentication and authorization.
+- File upload and media handling.
+- Error handling and loading states.
+- Responsive behavior.
+- SEO and metadata.
+- Analytics and tracking integrations.
+- Third-party integration configuration.
+
+For every UI component, verify:
+
+- Does the element actually work?
+- Does it perform the advertised action?
+- Is the action connected to the correct backend?
+- Does it save and retrieve real data?
+- Does it handle loading, success, empty, and error states?
+- Does it work on mobile, tablet, and desktop?
+- Are there broken routes, dead buttons, fake actions, placeholder content, or mock-only functionality?
+
+A visually complete UI is not proof of a working feature.
+
+Do not mark a feature complete just because a component exists.
+
+---
+
+## 4. CLIENT FUNCTIONAL REQUIREMENTS — AUDIT AGAINST THESE
+
+Use the original client quotation and the subsequently approved DP Fashion scope.
+
+Create a requirement-by-requirement verification matrix with these statuses:
+
+- COMPLETE — Implemented and verified.
+- PARTIAL — Some functionality exists, but requirements are incomplete.
+- MISSING — Not implemented.
+- BROKEN — Implemented but not working correctly.
+- BLOCKED — Requires an external account, credential, approval, payment, DNS change, or other action outside the workspace.
+- NOT VERIFIED — Evidence is insufficient.
+
+### A. E-commerce functionality
+
+Verify and fix:
+
+1. Responsive storefront for desktop, tablet, and mobile.
+2. Homepage and product discovery.
+3. Product catalogue.
+4. Product categories.
+5. Product details.
+6. Product variations and attributes.
+7. Product images and media.
+8. Product stock and availability.
+9. Shopping cart.
+10. Cart quantity and price calculations.
+11. Checkout.
+12. Customer accounts.
+13. Customer authentication.
+14. Order placement.
+15. Order history.
+16. Order management.
+17. Order status updates.
+18. Customer and order records.
+19. Product and inventory consistency.
+
+Check edge cases such as:
+
+- Invalid product IDs.
+- Deleted products.
+- Out-of-stock products.
+- Concurrent stock changes.
+- Invalid quantities.
+- Incorrect prices.
+- Duplicate submissions.
+- Failed payment attempts.
+- Refreshing during checkout.
+- Network failures.
+
+Never trust frontend-submitted product prices, discounts, stock quantities, payment status, or administrative roles. Validate sensitive values on the server.
+
+### B. Standard website pages
+
+Verify the availability, navigation, content, and responsive design of:
+
+- Home.
+- Shop.
+- Product Details.
+- About Us.
+- Contact.
+- FAQ.
+- Cart.
+- Checkout.
+- My Account.
+- Privacy Policy.
+- Terms & Conditions.
+- Other existing essential pages.
+
+Do not invent legal content or claim legal compliance without evidence.
+
+### C. Orders, invoices, and reports
+
+Verify:
+
+- Order management.
+- Order details.
+- Invoice generation.
+- Invoice download and printing.
+- Correct business branding.
+- Correct order/customer information.
+- Correct calculations and totals.
+- Basic sales reports.
+- Report viewing and printing.
+- Appropriate date and status filtering, where implemented.
+
+Check authorization for all invoice and report access.
+
+### D. Landing pages and promotional functionality
+
+Verify existing promotional landing-page functionality and the approved free CartFlows-compatible scope where relevant.
+
+Do not introduce paid dependencies without approval.
+
+### E. SEO
+
+Verify:
+
+- Page titles.
+- Meta descriptions.
+- Canonical URLs.
+- XML sitemap.
+- Robots directives.
+- Indexability.
+- Open Graph metadata.
+- Social sharing metadata.
+- Product structured data where appropriate.
+- Correct branding.
+- Correct production URLs.
+- No accidental indexing of development, preview, or internal pages.
+
+Fix broken or contradictory SEO configuration.
+
+### F. Social links and customer communication
+
+Verify:
+
+- Facebook links.
+- Instagram links.
+- WhatsApp chat.
+- Facebook Messenger.
+- Contact forms.
+- Inquiry forms.
+- Correct destination URLs.
+- Mobile usability.
+
+Do not leave placeholder or fabricated social account URLs in production.
+
+---
+
+## 5. CUSTOMER MANAGEMENT AND CMS
+
+Audit the customer management system and administrative portal.
+
+Verify:
+
+- Customer records are created correctly.
+- Website inquiries are captured.
+- Order-linked customer records are consistent.
+- Customer details can be viewed by authorized administrators.
+- Customer order history is accurate.
+- Customer data is not exposed to unauthorized users.
+- Admin dashboard data reflects real backend data.
+- CMS content updates persist correctly.
+- Product management works.
+- Category management works.
+- Inventory management works.
+- Media uploads work.
+- Admin permissions are enforced on the server, not only in the frontend.
+
+Review every administrative action for authorization.
+
+Do not trust hidden buttons, frontend role checks, or UI restrictions as security controls.
+
+---
+
+## 6. ADMIN AUTHENTICATION AND AUTHORIZATION — CRITICAL
+
+Perform a dedicated security audit of:
+
+- `src/lib/supabaseClient.ts`
+- `src/lib/supabaseService.ts`
+- `src/components/AdminPortal.tsx`
+- `workers/supabaseAuth.ts`
+- `workers/adminApi.ts`
+- Relevant Supabase migrations, RLS policies, and authorization functions.
+
+Previously reported changes include:
+
+- UID-first admin lookup.
+- Verified-email fallback.
+- Duplicate-record rejection.
+- Strict role allowlist.
+- Worker authorization checks.
+- Admin test client injection through `setTestSupabaseClient()`.
+
+Verify these implementations in the actual current source.
+
+### Required behavior
+
+1. Supabase Auth user UID must be the primary identity.
+2. Email fallback is allowed only when the email is verified using trusted Supabase Auth identity data.
+3. Never trust an email address supplied through a request body.
+4. Never trust a frontend-provided role.
+5. Only explicitly approved roles such as `super_admin` and `admin` may authorize admin operations.
+6. Unknown, empty, or malformed roles must be denied.
+7. Duplicate UID matches must fail closed.
+8. Duplicate verified-email matches must fail closed.
+9. Unexpected database errors must not silently authorize a user through another identity path.
+10. Missing identity must deny access.
+
+### Test-hook security
+
+Inspect `setTestSupabaseClient()`.
+
+Ensure:
+
+- It cannot be abused in production.
+- It cannot expose a production database-client replacement path.
+- It is not accessible through a public API or user-facing interface.
+- The testing approach remains maintainable.
+
+Prefer isolated dependency injection or test-only modules if that is safer.
+
+### Supabase RLS
+
+Inspect actual RLS policies and SQL functions.
+
+Pay special attention to the relationship between:
+
+- `auth.uid()`
+- `public.admins.uid`
+- `public.admins.email`
+- `is_dp_admin()`
+- `is_dp_super_admin()`
+- Existing admin-related policies.
+
+Previously identified risk: Worker-level verified-email fallback may work while direct Supabase RLS access fails if `admins.uid` does not match the authenticated user's UUID.
+
+Verify the actual database schema and policies. Do not assume the mismatch exists or does not exist.
+
+If a real mismatch is found:
+
+- Determine the correct authenticated user identity.
+- Propose or implement a safe correction.
+- Preserve existing super-admin access.
+- Do not delete admin records.
+- Do not weaken RLS.
+- Do not execute destructive production database changes without explicit approval.
+
+---
+
+## 7. AI AGENTS AND AUTOMATION
+
+Verify the two approved AI agents independently.
+
+### Customer Service Agent
+
+Test:
+
+- General customer questions.
+- Product information retrieval.
+- Product availability.
+- Incorrect or unavailable product requests.
+- Customer inquiry handling.
+- Appropriate error responses.
+- Context handling.
+- Rate limiting.
+- Authentication and data access boundaries.
+
+The agent must not invent product prices, inventory, order status, or business policies.
+
+It should use actual authorized application data.
+
+### Admin / Content / Database Agent
+
+Test:
+
+- Admin authorization.
+- Role-based access.
+- Allowed database operations.
+- Content creation and editing.
+- Media upload permissions.
+- Approval requirements.
+- Destructive action safeguards.
+- Auditability.
+- Error handling.
+
+Do not allow this agent to perform unauthorized database writes, privilege escalation, arbitrary SQL execution, or unrestricted access to customer data.
+
+### Agent safety
+
+Verify:
+
+- Server-side API key handling.
+- Tool permissions.
+- Input validation.
+- Output validation.
+- Prompt-injection resistance.
+- Data leakage prevention.
+- Rate limits.
+- Failure handling.
+- Logging without exposing secrets or sensitive customer data.
+
+Do not introduce additional AI agents.
+
+---
+
+## 8. PAYMENT, ORDER INTEGRITY AND EXTERNAL SERVICES
+
+Inspect the existing payment integration, including SSLCommerz if it is the selected configured provider.
+
+Verify:
+
+- Payment initiation.
+- Server-side payment validation.
+- Transaction ID handling.
+- Payment success and failure callbacks.
+- Callback authenticity.
+- Duplicate callback handling.
+- Idempotency.
+- Order status integrity.
+- Inventory updates.
+- Failed payment recovery.
+- Refund-related state handling if supported.
+
+Never mark an order as paid based only on a frontend redirect or client-side success message.
+
+Do not run real payments during testing.
+
+If live credentials, merchant approval, or external configuration are missing, prepare the integration and document the exact blocker.
+
+---
+
+## 9. EMAIL AND RESEND INTEGRATION
+
+Inspect:
+
+- `workers/emailService.ts`
+- Resend API integration.
+- Worker environment variables.
+- Email templates.
+- `EMAIL_CONFIGURATION.md`
+- Supabase Auth SMTP requirements.
+
+Verify:
+
+- Missing API key handling.
+- API errors.
+- Timeout and retry behavior.
+- HTML escaping.
+- Sender configuration.
+- Customer-facing branding.
+- Email delivery error handling.
+- No API keys exposed to the frontend.
+- No secrets committed to source code.
+
+Customer-facing email branding must consistently use DP Fashion.
+
+Do not invent DNS records.
+
+Clearly separate:
+
+1. Implemented application code.
+2. Required Cloudflare Worker secrets and variables.
+3. Resend domain verification.
+4. DNS records supplied by Resend.
+5. Supabase Custom SMTP configuration.
+6. Actual live delivery verification.
+
+Do not claim live email delivery is complete unless a real authorized delivery test confirms it.
+
+---
+
+## 10. META, GOOGLE TAG MANAGER, STAPE AND TIKTOK
+
+Audit the original tracking and advertising requirements.
+
+Verify existing implementations for:
+
+- Meta Business Portfolio integration readiness.
+- Facebook Page and Instagram business connection readiness.
+- Meta Pixel.
+- Google Tag Manager.
+- Stape server-side tracking.
+- Essential e-commerce events.
+- Conversion tracking.
+- TikTok business/ads integration readiness.
+- Initial campaign setup readiness.
+- Reporting and audience insights.
+
+Check event correctness, not just script presence.
+
+Where supported, verify events such as:
+
+- PageView.
+- ViewContent.
+- AddToCart.
+- InitiateCheckout.
+- Purchase.
+- Lead.
+
+Verify event parameters, event IDs, currency, value, product identifiers, and deduplication where relevant.
+
+Check that browser-side and server-side events do not produce duplicate conversions.
+
+Do not send fake purchases or test customer information to live advertising accounts.
+
+For TikTok and Meta reporting, verify which data can actually be retrieved using the available APIs, account permissions, and credentials.
+
+Do not fabricate ad performance, follower growth, audience insights, campaign results, or reporting data.
+
+If platform access is missing, implement the application-side integration structure and prepare a precise external setup checklist.
+
+---
+
+## 11. UI/UX, ACCESSIBILITY AND RESPONSIVENESS
+
+Perform a complete visual and functional inspection.
+
+Check:
+
+- Desktop layout.
+- Tablet layout.
+- Mobile layout.
+- Navigation.
+- Header and footer.
+- Product cards.
+- Product details.
+- Forms.
+- Modals.
+- Admin dashboard.
+- Tables.
+- Empty states.
+- Loading states.
+- Error states.
+- Success feedback.
+- Typography.
+- Spacing.
+- Overflow.
+- Broken images.
+- Incorrect branding.
+- Contrast and readability.
+- Keyboard navigation.
+- Basic accessibility.
+
+Fix real UI defects.
+
+Do not redesign working pages merely for aesthetic preference.
+
+Maintain the existing DP Fashion brand identity and design direction.
+
+---
+
+## 12. BRANDING AND LEGACY REFERENCE AUDIT
+
+DP Fashion is the customer-facing brand.
+
+Search the entire relevant source tree for:
+
+- DP Studio.
+- DP-Studio.
+- dpstudio.
+- Fuglu Collection.
+- Incorrect sender names.
+- Placeholder contact information.
+- Old domain references.
+- Old logos or metadata.
+
+Classify every remaining occurrence.
+
+Replace customer-facing legacy branding where appropriate.
+
+Do not blindly rename:
+
+- Database tables.
+- SQL functions.
+- Existing migration identifiers.
+- Worker names.
+- API routes.
+- Environment variable names.
+- Internal storage keys.
+- Technical identifiers.
+
+Technical compatibility must be preserved unless a specific migration is necessary and approved.
+
+Do not introduce breaking changes merely to remove legacy naming.
+
+---
+
+## 13. DATABASE, API AND BACKEND AUDIT
+
+Inspect the actual database schema and application queries.
+
+Verify:
+
+- Required tables exist.
+- Foreign keys and relationships are correct.
+- Constraints are appropriate.
+- Indexes support actual query patterns.
+- RLS is enabled where required.
+- Policies are not overly permissive.
+- Service-role keys are server-only.
+- Customer data isolation is enforced.
+- Admin operations are authorized.
+- Database errors are handled correctly.
+- API request validation exists.
+- API responses do not expose internal secrets or sensitive information.
+
+Inspect migrations for inconsistencies.
+
+Do not blindly create duplicate tables or migrations.
+
+Do not run destructive schema changes against production.
+
+If a migration is needed, prepare a safe, versioned migration file and document its purpose and execution requirements.
+
+---
+
+## 14. SECURITY, PERFORMANCE AND PRODUCTION READINESS
+
+Perform an application-wide review for:
+
+- XSS.
+- SQL injection.
+- SSRF.
+- Broken access control.
+- Privilege escalation.
+- Exposed API keys.
+- Sensitive information leakage.
+- Insecure file uploads.
+- Path traversal.
+- Weak input validation.
+- Missing rate limits.
+- Unsafe CORS configuration.
+- Authentication bypass.
+- Insecure payment callbacks.
+- Unsafe redirects.
+- Cache poisoning or cross-user cache leakage.
+- Excessive database queries.
+- Unnecessary frontend bundle size.
+- Slow or duplicated requests.
+- Runtime exceptions.
+- Unhandled promise rejections.
+
+Review Cloudflare Worker behavior, including:
+
+- Environment configuration.
+- Error handling.
+- Route behavior.
+- Caching.
+- Authentication.
+- Rate limiting.
+- Logging.
+- Secret usage.
+
+Do not weaken security to make a feature work.
+
+Fix confirmed vulnerabilities within the approved scope.
+
+---
+
+## 15. AUTOMATED TESTING AND BUILD VERIFICATION
+
+Do not trust previous test summaries. Execute the current workspace's actual test suite.
+
+First inspect `package.json`, test configuration, and existing test scripts.
+
+Then execute all applicable:
+
+- Frontend unit tests.
+- Backend/Worker tests.
+- Authorization tests.
+- Database service tests.
+- Payment tests.
+- Email tests.
+- Integration tests that can safely run with mocks.
+- TypeScript checks.
+- Lint checks, if configured.
+- Production build.
+
+Previously reported test counts of 62/62 are historical information, not proof of the current code's condition.
+
+### Testing requirements
+
+- Remove meaningless placeholder assertions.
+- Avoid tests that only test mocks without exercising application logic.
+- Test both successful and failed paths.
+- Test duplicate records.
+- Test unauthorized access.
+- Test invalid roles.
+- Test missing credentials.
+- Test malformed input.
+- Test edge cases.
+- Test payment idempotency.
+- Test email error handling.
+- Test inventory consistency.
+
+Do not make tests pass by weakening assertions or disabling tests.
+
+Fix implementation problems rather than hiding them.
+
+After modifications, rerun relevant tests and the full available suite.
+
+Report exact commands, test counts, failures, and limitations.
+
+---
+
+## 16. DEPLOYMENT READINESS — PREPARE, DO NOT DEPLOY
+
+The next work phase will focus on deployment.
+
+Prepare the current application for that phase.
+
+Inspect the actual deployment configuration for:
+
+- Cloudflare Worker.
+- Production Worker routes.
+- Production frontend build.
+- Supabase production project.
+- Database migrations.
+- Required environment variables.
+- Worker secrets.
+- Resend.
+- Payment provider.
+- Meta Pixel.
+- GTM.
+- Stape.
+- TikTok.
+- Domain and DNS configuration.
+
+Previously known project references:
+
+- GitHub repository: `dpstudiosoft-hub/DP-studio-store-front`
+- Branch: `main`
+- Cloudflare Worker: `dp-studio-store-front`
+- Existing Worker URL: `https://dp-studio-store-front.dpstudio-soft.workers.dev/`
+- Supabase project ID: `tyeebvrgypbjcuivyezz`
+
+Verify these against the current workspace before relying on them.
+
+### Prepare deployment artifacts
+
+Where genuinely needed, create or update:
+
+1. `DEPLOYMENT_READINESS.md`
+2. `PRODUCTION_ENVIRONMENT_CHECKLIST.md`
+3. `SUPABASE_MIGRATION_CHECKLIST.md`
+4. `CLOUDFLARE_DEPLOYMENT_CHECKLIST.md`
+5. `INTEGRATION_SETUP_CHECKLIST.md`
+6. `REQUIREMENT_IMPLEMENTATION_MATRIX.md`
+
+Avoid creating duplicate documentation if equivalent, accurate documents already exist. Update existing documents instead.
+
+Each deployment document must clearly distinguish:
+
+- Ready.
+- Implemented but not deployed.
+- Requires external credentials.
+- Requires DNS configuration.
+- Requires third-party account approval.
+- Requires manual database operation.
+- Requires client approval.
+- Not implemented.
+- Not verified.
+
+Prepare exact deployment commands and safe execution order.
+
+Identify rollback requirements and any migration risks.
+
+### Strict deployment restrictions
+
+Do NOT:
+
+- Deploy to production.
+- Change production DNS.
+- Change live payment settings.
+- Execute destructive production database operations.
+- Send real marketing events or purchases.
+- Change live account ownership.
+- Publish content without required approval.
+- Expose or print secrets.
+- Commit or push to GitHub automatically.
+
+The workspace must remain ready for the user's later manual review and GitHub Push.
+
+---
+
+## 17. REQUIREMENT COMPLETION MATRIX
+
+Create a complete requirement matrix based on the original client quotation and approved DP Fashion scope.
+
+For each functional requirement include:
+
+- Requirement name.
+- Original requirement source.
+- Current implementation status.
+- Relevant source files/routes/API/database objects.
+- What was actually tested.
+- Test result.
+- Remaining issue.
+- Fix applied.
+- Deployment dependency.
+- Whether external action is required.
+
+Do not mark something complete based on code presence alone.
+
+Do not count excluded features as missing requirements.
+
+Specifically:
+
+- Second Fuglu Collection website: OUT OF SCOPE.
+- AI-generated product image/video creation: NOT REQUIRED IN APPROVED SCOPE.
+- Wholesale checkout: NOT REQUIRED; inquiry-based wholesale remains.
+- Exactly two AI agents: REQUIRED.
+
+---
+
+## 18. EXECUTION PRIORITY
+
+Use this order:
+
+### Priority 1 — Critical
+- Authentication and authorization.
+- RLS and customer data isolation.
+- Payment integrity.
+- Exposed secrets.
+- Critical API vulnerabilities.
+- Data corruption and inventory consistency.
+
+### Priority 2 — Core business functionality
+- Product catalogue.
+- Cart.
+- Checkout.
+- Orders.
+- Customer accounts.
+- Admin CMS.
+- Invoices.
+- Customer management.
+
+### Priority 3 — Integrations
+- Resend.
+- Meta Pixel.
+- GTM.
+- Stape.
+- TikTok.
+- AI agents.
+- Reporting.
+
+### Priority 4 — UI/UX and SEO
+- Broken buttons.
+- Broken routes.
+- Responsive issues.
+- Forms.
+- Visual consistency.
+- Metadata and SEO.
+
+### Priority 5 — Deployment preparation
+- Environment checklist.
+- Migration readiness.
+- Worker configuration.
+- Build output.
+- Deployment commands.
+- Rollback preparation.
+
+Fix critical and high-impact issues before spending time on minor visual improvements.
+
+---
+
+## 19. IMPLEMENTATION RULES
+
+Follow these rules throughout the task:
+
+1. Inspect before changing.
+2. Understand the existing implementation before replacing it.
+3. Preserve working functionality.
+4. Make the smallest safe change that solves the actual problem.
+5. Avoid unnecessary architecture changes.
+6. Do not create duplicate features.
+7. Do not create fake integrations or placeholder success responses.
+8. Do not hardcode credentials.
+9. Never expose service-role keys or API secrets.
+10. Do not invent external API capabilities.
+11. Do not fabricate test results.
+12. Do not claim external integration success without real verification.
+13. Do not weaken security to bypass a problem.
+14. Do not silently skip difficult requirements.
+15. Document any issue that cannot be safely resolved.
+16. Do not ask the user to manually repeat information already available in the project.
+17. Do not stop after generating a plan. Implement and test actual fixes.
+
+If a requirement is blocked by external access, prepare the code and exact configuration instructions, then continue with other work.
+
+If a change would require destructive production operations or unavailable external authorization, do not execute it. Prepare the safe migration or action plan instead.
+
+---
+
+## 20. FINAL REPORT — REQUIRED
+
+At the end, provide a concise but evidence-based report with these sections:
+
+### A. Workspace and GitHub status
+- Current workspace state.
+- Remote synchronization status.
+- Latest verified baseline, if available.
+- Whether changes are still local to the workspace.
+
+### B. Issues discovered
+- Critical.
+- High.
+- Medium.
+- Low.
+
+### C. Issues fixed
+- Exact problem.
+- Root cause.
+- Files changed.
+- Fix applied.
+
+### D. Functional requirement status
+- Complete.
+- Partial.
+- Missing.
+- Broken.
+- Blocked.
+- Not verified.
+
+### E. UI/UX audit
+- Pages inspected.
+- Broken controls fixed.
+- Responsive issues fixed.
+- Remaining UI issues.
+
+### F. Security and backend audit
+- Authentication.
+- Authorization.
+- RLS.
+- APIs.
+- Payments.
+- Data protection.
+- Secrets.
+
+### G. Tests and build
+- Exact commands executed.
+- Tests passed.
+- Tests failed.
+- TypeScript/lint result.
+- Production build result.
+- Known warnings.
+
+### H. External deployment blockers
+List exact actions still required from the client or project owner, including credentials, DNS, approvals, provider configuration, and production operations.
+
+### I. Deployment readiness
+State what is ready, what is not ready, and the exact next deployment sequence.
+
+### J. Changed files
+List all modified, created, and deleted files.
+
+### K. Remaining risks
+List unresolved risks honestly, with severity and impact.
+
+---
+
+## FINAL INSTRUCTION
+
+Treat this as a complete engineering execution task, not a code-generation demonstration.
+
+Use the available workspace time efficiently.
+
+Perform a broad audit first, then fix confirmed problems, implement missing approved functionality where safely possible, run tests, and prepare deployment documentation.
+
+Do not waste the remaining execution budget on repetitive explanations or cosmetic rewrites.
+
+Do not deploy, commit, or push.
+
+**The desired final state is a thoroughly audited, corrected, tested, requirement-mapped DP Fashion workspace that is ready for manual GitHub synchronization and the subsequent deployment phase.**
+
+If the execution environment imposes a time or tool limit, prioritize security, critical business flows, confirmed bugs, test/build verification, and deployment blockers. Never report unfinished work as completed.

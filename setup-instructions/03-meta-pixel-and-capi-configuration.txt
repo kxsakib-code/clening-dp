@@ -1,0 +1,68 @@
+================================================================================
+FUGLU COLLECTION — 03. META PIXEL & CONVERSIONS API (CAPI) CONFIGURATION
+(Browser Pixel + Google Tag Manager + Server-Side Cloudflare Worker Deduplication)
+================================================================================
+
+How Tracking Works in Fuglu Collection:
+- Every ViewContent, AddToCart, InitiateCheckout, and Purchase event generates one shared `event_id` in `src/lib/metaTracking.ts`.
+- The browser fires Meta Pixel `fbq('track', eventName, params, { eventID })` AND pushes to GTM `window.dataLayer`.
+- Simultaneously, the browser calls `POST /api/tracking/meta-capi` on Cloudflare Workers with the exact same `eventId`.
+- The Worker SHA-256 hashes customer email/phone/UID (`em`, `ph`, `external_id`) at the edge and dispatches the server event to Meta Graph API (`v21.0`).
+- Because both events share the identical `event_id`, Meta Ads Manager automatically deduplicates them so purchases are never double-counted.
+
+--------------------------------------------------------------------------------
+STEP 1: CREATE YOUR META BUSINESS PORTFOLIO & DATASET (PIXEL)
+--------------------------------------------------------------------------------
+1. Open https://business.facebook.com and log in with your business Facebook account.
+2. Create or select your Business Portfolio for "Fuglu Collection".
+3. Go to "Events Manager" (All Tools -> Events Manager).
+4. Click "Connect Data Sources" -> Choose "Web" -> Click "Connect".
+5. Name your Dataset / Pixel: Fuglu Collection Storefront
+6. Enter your domain URL and choose "Set up manually" (Do NOT use partner integrations — our codebase handles Pixel + CAPI natively).
+7. Copy your **Dataset / Pixel ID** (15-16 digit number).
+
+--------------------------------------------------------------------------------
+STEP 2: GENERATE YOUR CONVERSIONS API (CAPI) ACCESS TOKEN
+--------------------------------------------------------------------------------
+1. Inside Events Manager, select your "Fuglu Collection Storefront" Pixel.
+2. Open the "Settings" tab.
+3. Scroll down to the "Conversions API" section -> "Set up direct integration".
+4. Click "Generate access token".
+5. Copy the token immediately and keep it strictly confidential.
+   (Never paste this token into frontend code or Admin CMS public fields!)
+
+--------------------------------------------------------------------------------
+STEP 3: CONNECT PIXEL & CAPI TO FUGLU COLLECTION
+--------------------------------------------------------------------------------
+1. Frontend Public Pixel & GTM IDs:
+   - Log into https://YOUR_DOMAIN/admin -> Open tab "Meta CAPI & GTM".
+   - Paste your Meta Business ID, Meta Pixel ID, and optional GTM Container ID (`GTM-XXXXXXX`).
+   - Check "Enable Meta Server-Side Conversion API (CAPI) Deduplication".
+   - Click "Save Tracking Settings".
+   (You may also set `VITE_META_PIXEL_ID` and `VITE_GTM_CONTAINER_ID` in Cloudflare Pages env vars.)
+
+2. Server-Side Worker Secrets:
+   - Set these secrets on your Cloudflare Worker (`fuglu-collection-worker`):
+     wrangler secret put META_PIXEL_ID
+     wrangler secret put META_CAPI_ACCESS_TOKEN
+
+--------------------------------------------------------------------------------
+STEP 4: VERIFY EVENT DEDUPLICATION IN META EVENTS MANAGER
+--------------------------------------------------------------------------------
+1. In Meta Events Manager, click the "Test Events" tab for your Pixel.
+2. Copy the temporary Test Event Code (looks like `TEST12345`).
+3. Temporarily set it on your Worker:
+   wrangler secret put META_TEST_EVENT_CODE
+4. Open your live storefront in another browser tab (disable ad-blockers while testing):
+   - Visit Home / Shop -> triggers `PageView`
+   - Open a product modal -> triggers `ViewContent`
+   - Add an item to bag -> triggers `AddToCart`
+   - Open Checkout -> triggers `InitiateCheckout`
+   - Place a COD test order -> triggers `Purchase` with `currency: 'BDT'` and `value`
+5. Also go to `/admin` -> "Meta CAPI & GTM" -> click "Send Test CAPI Event" to inspect the raw Worker JSON response (`dispatched: true`).
+6. Return to Meta Events Manager "Test Events":
+   - Confirm each event shows BOTH "Browser" and "Server" sources received.
+   - Expand any event and verify "Deduplicated" status with matching `event_id`.
+7. IMPORTANT: Remove the temporary test code once verification succeeds so normal traffic goes straight to live reporting:
+   wrangler secret delete META_TEST_EVENT_CODE
+================================================================================

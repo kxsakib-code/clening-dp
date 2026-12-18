@@ -1,0 +1,24 @@
+FUGLU COLLECTION — BACKUP, RECOVERY & CLOUDFLARE R2 STORAGE GUIDE
+
+1. DATABASE BACKUPS & POINT-IN-TIME RECOVERY (PITR)
+- Supabase provides automated daily backups and Point-In-Time Recovery (PITR) on Pro and Enterprise tiers.
+- For manual backup snapshots via PostgreSQL `pg_dump`:
+  PGPASSWORD="your_db_password" pg_dump -h db.your-supabase-ref.supabase.co -U postgres -d postgres -F c -b -v -f "fuglu_backup_$(date +%Y%m%d_%H%M%S).dump"
+- To restore a backup:
+  pg_restore -h db.your-supabase-ref.supabase.co -U postgres -d postgres -v "fuglu_backup_YYYYMMDD_HHMMSS.dump"
+
+2. DATABASE MIGRATIONS & ROLLBACK
+- All schema modifications are versioned under `supabase/migrations/` (up to Migration 008).
+- Apply migrations sequentially in Supabase SQL Editor or via Supabase CLI (`supabase db push`).
+- Rollback strategy: Each migration includes corresponding down-scripts or idempotent alter statements where safe. Never drop production tables without prior offline snapshot verification.
+
+3. CLOUDFLARE R2 OBJECT STORAGE MIGRATION
+- While Supabase Storage is configured by default for product catalog and customer uploads, Cloudflare R2 provides zero egress fee object storage compatible with the S3 API.
+- Configuration steps:
+  1. Create an R2 bucket in Cloudflare dashboard (e.g. `fuglu-media`).
+  2. Generate R2 Access Key ID and Secret Access Key with read/write permissions.
+  3. Bind R2 to Cloudflare Worker in `wrangler.toml`:
+     [[r2_buckets]]
+     binding = "MEDIA_BUCKET"
+     bucket_name = "fuglu-media"
+  4. Update `workers/mediaPipeline.ts` or `src/lib/supabaseStorage.ts` to stream uploaded multipart data directly to `env.MEDIA_BUCKET.put()`.

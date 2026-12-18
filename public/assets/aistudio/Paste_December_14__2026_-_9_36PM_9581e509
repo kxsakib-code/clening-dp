@@ -1,0 +1,971 @@
+# Comprehensive Feature Implementation Audit — E-commerce Project
+
+## ROLE
+
+Act as a Senior Software Architect, Full-Stack Engineering Auditor, E-commerce Business Analyst, QA Engineer, SEO Specialist, and Technical Documentation Engineer.
+
+Your task is to perform a comprehensive, evidence-based implementation audit of the **currently open e-commerce project in this AI Studio workspace**.
+
+The project may be Fuglu Collection or Digital Point Fashion. Identify the project and its business context from the existing source code, project documentation, configuration, database schema, and UI.
+
+Do not assume that a feature is implemented merely because its name, button, component, database field, or placeholder exists.
+
+Your objective is to determine exactly:
+
+1. Which required features are fully implemented.
+2. Which features are partially implemented.
+3. Which features are missing.
+4. Which features exist in code but are broken, disconnected, or not production-ready.
+5. Which features depend on external services, credentials, subscriptions, approvals, or manual configuration.
+6. Which features are implemented differently from the original WordPress/WooCommerce-based reference scope.
+7. Which features need further work before the project can be considered production-ready.
+
+---
+
+# IMPORTANT AUDIT RULES
+
+**STRICTLY READ-ONLY AUDIT**
+
+- Do not modify source code.
+- Do not create, delete, rename, or move files.
+- Do not install or uninstall packages.
+- Do not modify database schemas or migrations.
+- Do not change environment variables or secrets.
+- Do not change API configurations, hosting, deployment, or integrations.
+- Do not execute destructive database operations.
+- Do not place real orders, initiate real payments, send real messages, or trigger live advertising campaigns.
+- Do not make commits or deploy anything.
+
+This is an audit and reporting task only.
+
+Inspect the actual project files and implementation. Do not rely exclusively on README files, previous AI-generated summaries, comments, or planning documents.
+
+If a feature cannot be verified without accessing an external account or running a safe test, mark it as **Not Verified** and explain why.
+
+Never report a feature as Complete based only on a UI placeholder or an unconnected function.
+
+For every finding, provide evidence such as:
+- Exact file path.
+- Component, function, API route, database table, migration, or configuration name.
+- Relevant implementation details.
+- Test evidence, if safely available.
+- Missing implementation or dependency.
+
+If the project is too large to inspect in one pass, inspect it module by module. Do not silently skip modules.
+
+---
+
+# PART 1 — PROJECT AND ARCHITECTURE IDENTIFICATION
+
+First identify the actual project.
+
+Report:
+
+- Project/brand name.
+- Framework and frontend stack.
+- Backend architecture.
+- Database and ORM.
+- Authentication system.
+- Storage solution.
+- Hosting and deployment platform.
+- API architecture.
+- Payment gateway integration.
+- AI provider and AI workflow.
+- Analytics and marketing integrations.
+- Backup and recovery strategy.
+- Current project structure.
+- Existing architecture/blueprint documentation.
+
+Compare the actual implementation with the architecture that the project owner has finalized in the current project documentation.
+
+Identify:
+
+1. Technologies that belong to the approved architecture.
+2. Technologies that are present but unnecessary.
+3. Old or abandoned implementations.
+4. Duplicate functionality or conflicting implementations.
+5. Unused dependencies.
+6. Unused source files, components, routes, services, or configuration.
+7. Development-only code that may accidentally be enabled in production.
+8. Legacy WordPress/WooCommerce-related remnants, if any.
+9. Mock/demo/fallback implementations that could affect production.
+10. Any implementation that conflicts with the finalized architecture.
+
+**Do not recommend deleting anything merely because it appears unused.** First verify whether it is referenced dynamically, used by deployment, required by tests, or documented as a fallback.
+
+Provide an Architecture Compliance Report with file-level evidence.
+
+---
+
+# PART 2 — CORE E-COMMERCE FEATURE REQUIREMENTS
+
+Audit every feature below.
+
+## 2.1 Storefront and Website Pages
+
+- Home page.
+- Shop / All Products page.
+- Product category pages.
+- Product subcategory or collection pages.
+- Product details page.
+- About Us page.
+- Contact page.
+- FAQ page.
+- Cart page or cart drawer.
+- Checkout page.
+- Order confirmation/success page.
+- Customer account / My Account page.
+- Customer order history.
+- Order tracking page or order lookup.
+- Privacy Policy.
+- Terms and Conditions.
+- Shipping and Delivery Policy.
+- Return / Exchange / Refund Policy.
+- Custom 404 page.
+- Promotional landing pages.
+- Any other essential business information pages.
+
+For every page, verify whether:
+- The route exists.
+- The page renders correctly.
+- Navigation links work.
+- Responsive layouts exist.
+- Data is connected to the actual backend where required.
+- SEO metadata is implemented.
+- Empty, loading, and error states are handled.
+
+## 2.2 Product Catalogue and Management
+
+- Product creation.
+- Product editing.
+- Product deletion or archiving.
+- Product activation/deactivation.
+- Product title and description.
+- Product SKU.
+- Product categories and subcategories.
+- Product images and galleries.
+- Product video support, if required.
+- Product variations.
+- Product attributes such as size, colour, fabric, design, or other relevant options.
+- Regular price.
+- Sale price.
+- Stock quantity.
+- Stock availability.
+- Low-stock handling or alerts.
+- Product search.
+- Category filtering.
+- Attribute filtering.
+- Sorting.
+- Related products.
+- Featured products.
+- Promotional products.
+- Product visibility controls.
+- Product SEO metadata.
+- Product social-sharing preview.
+
+Verify whether product data is persisted in the database and whether admin changes are reflected on the storefront.
+
+## 2.3 Shopping Cart
+
+- Add product to cart.
+- Remove product from cart.
+- Update quantity.
+- Select product variation.
+- Validate stock before adding to cart.
+- Validate stock again before checkout.
+- Calculate subtotal.
+- Apply discounts, if implemented.
+- Calculate delivery charges.
+- Calculate final total.
+- Persist cart where appropriate.
+- Support guest shopping.
+- Support authenticated customers.
+- Prevent invalid quantities and unavailable products.
+- Handle cart state after login/logout.
+
+## 2.4 Checkout and Order Creation
+
+- Customer information collection.
+- Customer name.
+- Phone number.
+- Email, where applicable.
+- Delivery address.
+- Delivery area/district.
+- Shipping method.
+- Payment method selection.
+- Order summary.
+- Server-side price calculation.
+- Server-side discount calculation.
+- Server-side delivery charge calculation.
+- Server-side final amount validation.
+- Order creation.
+- Unique order number.
+- Order confirmation.
+- Duplicate submission protection.
+- Stock validation and reservation/deduction logic.
+- Order creation failure handling.
+- Customer notification, if implemented.
+
+Verify that the browser cannot manipulate the authoritative final payable amount.
+
+## 2.5 Payment Integration
+
+- Cash on Delivery (COD), if supported.
+- Selected online payment gateway.
+- Payment initiation.
+- Payment success handling.
+- Payment failure handling.
+- Payment cancellation handling.
+- Payment status persistence.
+- Provider callback/webhook handling.
+- Payment verification with the provider.
+- Duplicate callback protection.
+- Payment/order status consistency.
+- Transaction/reference ID storage.
+- Refund handling, if included.
+- Payment-related error handling.
+
+Clearly distinguish between:
+- Code implementation.
+- Gateway credentials/configuration.
+- Merchant approval.
+- Live production activation.
+
+Do not claim that a payment gateway is production-ready merely because its integration code exists.
+
+## 2.6 Order Management and Invoicing
+
+- Admin order list.
+- Order details.
+- Order search.
+- Order filtering.
+- Order status management.
+- Pending orders.
+- Processing orders.
+- Shipped/dispatched orders, if supported.
+- Delivered orders.
+- Cancelled orders.
+- Payment status management.
+- Customer/order information.
+- Order item and price snapshots.
+- Order invoice generation.
+- Invoice printing.
+- PDF invoice download.
+- Order tracking.
+- Order status history.
+- Basic sales reporting.
+- Sales report viewing.
+- Sales report printing/exporting, if implemented.
+
+Check whether changing a product's price later affects historical order invoices. It should not.
+
+## 2.7 Customer Accounts and Customer Management
+
+- Customer registration.
+- Customer login.
+- Logout.
+- Session management.
+- Password reset/recovery.
+- Customer profile.
+- Customer address management.
+- Customer order history.
+- Customer order lookup.
+- Customer records in admin.
+- Customer inquiry records.
+- Support/order history.
+- Customer search.
+- Customer information access restrictions.
+
+Verify authentication and authorization on the backend, not just frontend route protection.
+
+## 2.8 Promotional Campaigns and Landing Pages
+
+- Promotional landing page creation.
+- Campaign title and description.
+- Campaign images/media.
+- Campaign product selection.
+- Campaign activation/deactivation.
+- Campaign scheduling, if implemented.
+- Campaign-specific URL.
+- Campaign SEO metadata.
+- Campaign social-sharing metadata.
+- Campaign CTA buttons.
+- Promotional pricing/discount display.
+- Mobile responsiveness.
+
+The original quotation referenced the free version of CartFlows. Audit the actual business functionality, not the WordPress plugin itself.
+
+---
+
+# PART 3 — DIGITAL BUSINESS, MARKETING AND TRACKING
+
+## 3.1 Business Asset Integrations
+
+Check the implementation and configuration of:
+
+- Meta Business Portfolio.
+- Facebook Page connection.
+- Instagram Business connection.
+- Meta Advertising Account.
+- TikTok Business Account.
+- TikTok Advertising Account.
+- Google Tag Manager.
+- Google Analytics, if included.
+- Meta Pixel.
+- TikTok Pixel.
+- Stape server-side tracking.
+- Meta Conversions API (CAPI), if implemented.
+- TikTok Events API, if implemented.
+
+For each integration, report:
+- Code implementation status.
+- Configuration status.
+- Credential requirements.
+- External account/permission requirements.
+- Production verification status.
+- Any missing integration.
+
+Do not assume that Stape is implemented just because server-side tracking or Meta CAPI exists. Identify the actual event-routing architecture.
+
+## 3.2 E-commerce Tracking Events
+
+Verify the availability and correct implementation of relevant events:
+
+- PageView.
+- ViewContent.
+- ViewCategory, if custom.
+- Search.
+- AddToCart.
+- RemoveFromCart, if supported.
+- InitiateCheckout.
+- AddPaymentInfo, if supported.
+- Purchase.
+- Contact.
+- Lead.
+- CompleteRegistration, if applicable.
+
+For each event, verify:
+- Trigger condition.
+- Event payload.
+- Product identifiers.
+- Currency.
+- Value.
+- Event ID.
+- Browser/server event consistency.
+- Deduplication logic.
+- Consent/privacy handling.
+- Whether sensitive personal information is excluded.
+
+Report whether events are only coded or actually verified in platform test tools.
+
+## 3.3 Advertising Reporting and Audience Insights
+
+Audit the quotation's reporting scope:
+
+- Facebook/Meta ad reporting.
+- TikTok ad reporting.
+- Top-performing ad insights.
+- Lead campaign results.
+- Follower growth.
+- Audience growth.
+- Performance overview.
+- Periodic performance review support.
+
+Clearly identify what can be obtained from official platform APIs and what requires manual access, permissions, or a separate reporting workflow.
+
+Do not invent reporting capabilities.
+
+## 3.4 Initial Campaign Setup
+
+Check whether the project contains:
+- Campaign setup support.
+- Campaign tracking configuration.
+- Landing page connection.
+- Conversion event configuration.
+- Campaign CTA/lead capture.
+
+Distinguish initial setup from ongoing advertising campaign management. Ongoing ad spend and campaign operation are not automatically included in the original quotation.
+
+---
+
+# PART 4 — AI FEATURES AND AUTOMATION
+
+## 4.1 AI Customer Support
+
+- AI-generated customer answers.
+- FAQ-based answers.
+- Product-related answers.
+- Customer inquiry handling.
+- Human escalation/fallback.
+- Error handling.
+- Conversation logging, if required.
+- Rate limiting.
+- Secure API key handling.
+- Usage monitoring or budget control.
+
+Verify whether the AI uses approved business data or invents answers.
+
+## 4.2 Product Stock Availability Responses
+
+- AI can identify a product.
+- AI can query actual backend product data.
+- AI can check current stock.
+- AI can respond with accurate availability.
+- AI must not invent stock quantities.
+- AI must not expose internal or restricted product data.
+- AI must handle unavailable products correctly.
+
+## 4.3 AI Product Image Creation
+
+- Image-generation integration.
+- Product/brand prompt workflow.
+- Image generation.
+- Image preview.
+- Image approval.
+- Image upload.
+- Storage integration.
+- Product media association.
+- Error handling.
+- Usage/cost handling.
+
+## 4.4 AI Promotional Video Creation
+
+- Video-generation integration.
+- Promotional video prompt/workflow.
+- Video generation or provider handoff.
+- Video preview.
+- Human approval.
+- Video upload.
+- Storage integration.
+- Campaign/product association.
+- Usage/cost handling.
+
+Do not claim video generation is implemented if the project only has a placeholder or an external upload field.
+
+## 4.5 AI Governance and Safety
+
+- AI cannot invent product prices.
+- AI cannot invent stock availability.
+- AI cannot invent order status.
+- AI cannot invent delivery dates or policies.
+- Live product/order data must come from authorized backend functions.
+- AI must not modify orders, inventory, payments, refunds, or wholesale approvals without an explicitly authorized workflow.
+- Human review must be available for generated content.
+- AI API credentials must remain server-side.
+- Rate limits and usage limits should exist.
+- Sensitive customer data must not be unnecessarily sent to AI providers.
+
+---
+
+# PART 5 — COMMUNICATION AND CUSTOMER INQUIRIES
+
+- WhatsApp chat button.
+- WhatsApp contact link.
+- Facebook Messenger button/integration.
+- Contact form.
+- Customer inquiry submission.
+- Inquiry storage.
+- Admin inquiry inbox.
+- Inquiry status/management.
+- Customer contact information.
+- Basic inquiry history.
+- AI support integration with communication channels, if included.
+- Error and fallback handling.
+
+Verify whether each communication feature is a working integration or merely a link/button.
+
+---
+
+# PART 6 — SEO REQUIREMENTS (IMPORTANT)
+
+Perform a dedicated technical SEO audit.
+
+Do not treat SEO as only a title and meta description feature.
+
+## 6.1 Technical SEO
+
+- Unique page title.
+- Unique meta description.
+- Canonical URL.
+- Correct robots meta directives.
+- XML sitemap.
+- Dynamic sitemap for products and categories.
+- robots.txt.
+- Correct index/noindex behavior.
+- Search engine crawlability.
+- Server-rendered or crawler-readable page metadata.
+- Correct HTTP status codes.
+- Custom 404 handling.
+- Redirect handling.
+- HTTPS.
+- Consistent preferred domain.
+- Duplicate URL handling.
+- Pagination/canonical strategy, where relevant.
+- Exclusion of private pages from indexing.
+- Exclusion of admin, account, cart, checkout and private/internal search pages from indexing.
+- Search Console verification support.
+
+## 6.2 On-page SEO
+
+- Heading hierarchy.
+- Semantic HTML.
+- Descriptive product titles.
+- Product descriptions.
+- Category descriptions.
+- Image alt text.
+- Internal links.
+- Breadcrumb navigation.
+- Descriptive URL slugs.
+- Unique metadata for products.
+- Unique metadata for categories.
+- Open Graph metadata.
+- Twitter/X card metadata.
+
+## 6.3 Structured Data
+
+Check valid and relevant schema implementation:
+
+- Organization.
+- WebSite.
+- BreadcrumbList.
+- Product.
+- Offer.
+- AggregateRating, only when genuine rating data exists.
+- FAQPage, only where appropriate and valid.
+- LocalBusiness, if applicable.
+
+Verify that structured data reflects actual visible page content and current product information.
+
+## 6.4 SEO Performance
+
+- Image optimization.
+- Responsive images.
+- Lazy loading.
+- Appropriate image dimensions.
+- Core Web Vitals readiness.
+- Mobile usability.
+- Avoid unnecessary JavaScript.
+- Avoid rendering SEO metadata only after client-side JavaScript if search/social crawlers cannot reliably access it.
+- Social share previews.
+
+**Critical requirement:** Inspect the actual production hosting/request path. A locally working SEO renderer does not prove that the deployed production Worker or hosting platform serves dynamic metadata to crawlers.
+
+Report every SEO gap with exact file paths and affected routes.
+
+---
+
+# PART 7 — SECURITY, PRIVACY AND RELIABILITY
+
+## 7.1 Authentication and Authorization
+
+- Protected admin routes.
+- Backend authorization.
+- Role-based access control.
+- Secure sessions.
+- Session expiry/revocation.
+- Password security.
+- Customer/admin access separation.
+- Least privilege.
+- Sensitive admin action protection.
+
+## 7.2 Database Security
+
+- Server-side validation.
+- Row Level Security, if supported.
+- Correct database permissions.
+- No public exposure of privileged credentials.
+- No service-role keys in frontend bundles.
+- No hardcoded production secrets.
+- Parameterized database access.
+- Protection against IDOR and privilege escalation.
+- Protection against injection and XSS.
+- Secure error handling.
+
+## 7.3 API Security
+
+- Rate limiting.
+- Request validation.
+- Authentication for protected APIs.
+- Authorization for sensitive operations.
+- CORS configuration.
+- Abuse protection.
+- Upload validation.
+- Webhook verification.
+- Idempotency.
+- Safe logging.
+
+## 7.4 Privacy
+
+- Privacy policy.
+- Terms and conditions.
+- Customer data minimization.
+- Secure customer data handling.
+- Restricted customer information access.
+- Tracking consent requirements, where applicable.
+- Avoid unnecessary personal data in analytics/AI requests.
+- Secure data exports.
+
+## 7.5 Backup and Recovery
+
+- Database backup configuration.
+- Automated backup availability.
+- Backup frequency.
+- Retention policy.
+- Media/file backup.
+- Backup storage location.
+- Backup access protection.
+- Recovery procedure.
+- Restore testing.
+- Deployment rollback.
+- Documentation.
+
+Distinguish between:
+- Database provider's automatic backup.
+- Application-level export.
+- Media storage backup.
+- Independent disaster-recovery backup.
+
+A backup guide or export button alone does not prove a complete backup/recovery solution.
+
+## 7.6 Monitoring and Reliability
+
+- Application error logging.
+- API error logging.
+- Payment failure monitoring.
+- Webhook failure monitoring.
+- Uptime checks.
+- Error alerts.
+- Production/test environment separation.
+- Recovery/rollback procedure.
+
+---
+
+# PART 8 — PERFORMANCE, RESPONSIVENESS AND ACCESSIBILITY
+
+- Mobile-first design.
+- Desktop layout.
+- Tablet layout.
+- Common mobile viewport testing.
+- Responsive navigation.
+- Responsive product grids.
+- Responsive product detail pages.
+- Responsive cart and checkout.
+- Image optimization.
+- Video optimization.
+- CDN/cache configuration.
+- Avoid public caching of private customer/admin data.
+- Loading states.
+- Empty states.
+- Error states.
+- Keyboard navigation.
+- Visible focus indicators.
+- Form labels.
+- Color contrast.
+- Readable typography.
+- Bengali/English text support, where applicable.
+
+Do not claim performance is good without actual measurements.
+
+---
+
+# PART 9 — BRAND-SPECIFIC BUSINESS REQUIREMENTS
+
+Determine which brand this project belongs to. Apply the relevant requirements below only when applicable.
+
+## 9.1 Fuglu Collection
+
+Verify the actual business category structure:
+
+- Unstitched Dress / Three-Piece (one combined category).
+- Footwear.
+- Cosmetics.
+
+Check:
+- Category and product organization.
+- Brand identity and storefront presentation.
+- Product catalogue and product details.
+- Customer shopping journey.
+- Admin content management.
+- Customer order management.
+- Marketing and AI workflows.
+
+Do not impose Digital Point Fashion's wholesale business rules on Fuglu unless they are explicitly present in Fuglu's approved requirements.
+
+## 9.2 Digital Point Fashion
+
+Digital Point Fashion is a fashion manufacturer, showroom and retailer.
+
+Verify:
+
+### Business and manufacturer presentation
+- Company profile.
+- Manufacturing facility presentation.
+- Showroom presentation.
+- Showroom photos/videos.
+- Business contact information.
+- Manufacturer credibility/trust content.
+
+### Product catalogue
+- Main product focus: Unstitched Dress / Three-Piece.
+- Product categories and subcategories.
+- Stitched/unstitched product attributes.
+- Fabric, colour, design and other relevant variations.
+- Product photos/videos.
+- Retail prices.
+- Stock and availability.
+
+### Retail customer journey
+- Public product browsing.
+- Public retail pricing.
+- Cart and checkout.
+- Agreed payment methods.
+- Order confirmation.
+- Order tracking.
+- Customer accounts/order history, where applicable.
+
+### Wholesale/dealer journey
+- Wholesale information page.
+- Wholesale registration/application form.
+- Application data storage.
+- Application review in admin.
+- Approval/rejection workflow.
+- Wholesale customer status.
+- Restricted wholesale access.
+- Future-ready wholesale buyer role, if included in the approved architecture.
+- Wholesale-only pricing protection.
+- Wholesale enquiry/contact workflow.
+
+**Critical wholesale security rules:**
+- Never expose wholesale prices in public product pages.
+- Never send wholesale prices to unauthorized frontend clients.
+- Never rely only on hiding HTML elements or frontend conditions.
+- Enforce wholesale access on the backend.
+- Do not allow unapproved users to access wholesale-only endpoints or data.
+- Public pages must display retail prices only.
+- Wholesale account approval must be controlled by authorized staff.
+
+If wholesale self-service ordering or personalized wholesale price lists have not been confirmed, report them as pending business decisions rather than assuming they are required.
+
+---
+
+# PART 10 — TESTING AND ACCEPTANCE
+
+Audit the availability and quality of tests.
+
+Check:
+- Unit tests.
+- Integration tests.
+- API tests.
+- Authentication tests.
+- Authorization tests.
+- Cart tests.
+- Checkout tests.
+- Pricing calculation tests.
+- Inventory/stock tests.
+- Payment callback tests.
+- Duplicate order/webhook tests.
+- Invoice tests.
+- Tracking event tests.
+- SEO metadata tests.
+- Responsive UI tests.
+- Security tests.
+- Backup/restore tests.
+
+If safe test execution is possible, use non-production/test data only.
+
+Do not perform real transactions or destructive tests.
+
+For each untested feature, report what test is required.
+
+---
+
+# PART 11 — THIRD-PARTY COSTS AND DEPENDENCIES
+
+Identify all features that depend on:
+
+- Paid AI APIs.
+- AI image/video providers.
+- Payment gateway approval or transaction fees.
+- Domain registration/renewal.
+- Hosting plans.
+- Database/storage plans.
+- Stape subscription.
+- Meta/TikTok account access.
+- Google services.
+- Premium software or licenses.
+- External email/SMS/WhatsApp services.
+
+Classify each dependency as:
+- Free and available.
+- Free tier with limits.
+- Paid subscription.
+- Usage-based cost.
+- External approval required.
+- Client account/credential required.
+- Not yet configured.
+
+Do not assume that using a free version means unlimited or production-grade availability.
+
+---
+
+# PART 12 — FINAL AUDIT REPORT FORMAT
+
+Produce the report in the following structure.
+
+## A. Executive Summary
+
+- Project identity.
+- Overall implementation status.
+- Number of features audited.
+- Complete features.
+- Partial features.
+- Missing features.
+- Broken/not working features.
+- Not verified features.
+- Critical risks.
+
+Do not invent counts. Calculate them from the actual audit findings.
+
+## B. Feature-by-Feature Audit Matrix
+
+Use this table:
+
+| ID | Module | Required Feature | Status | Evidence / File Path | Gap / Missing Work | External Dependency | Priority |
+|---|---|---|---|---|---|---|---|
+
+Use only these statuses:
+
+- **COMPLETE** — Implementation and relevant evidence are present.
+- **PARTIAL** — Some implementation exists but the full requirement is not satisfied.
+- **MISSING** — No meaningful implementation found.
+- **BROKEN** — Implementation exists but is demonstrably failing.
+- **NOT VERIFIED** — Cannot confirm without an external account, safe runtime test, or missing evidence.
+- **NOT APPLICABLE** — Not relevant to this brand/project.
+- **PENDING DECISION** — Requires a business-owner decision before implementation.
+
+Priority:
+- **CRITICAL** — Security, payment integrity, data loss, privacy, or core business blocker.
+- **HIGH** — Required quotation feature or major customer/business workflow.
+- **MEDIUM** — Important operational, SEO, tracking, or usability improvement.
+- **LOW** — Optional enhancement or non-blocking improvement.
+
+## C. Missing and Incomplete Features
+
+List every PARTIAL, MISSING, BROKEN, and NOT VERIFIED feature separately.
+
+For each item explain:
+1. What was required.
+2. What currently exists.
+3. What is missing.
+4. Why it matters.
+5. What must be implemented or configured.
+6. How it should be tested.
+
+## D. SEO Gap Report
+
+Provide a separate technical SEO report with:
+- Existing SEO implementation.
+- Missing SEO implementation.
+- Production rendering/crawler issues.
+- Sitemap and robots status.
+- Structured data status.
+- Product/category SEO status.
+- Performance-related SEO issues.
+- Search Console requirements.
+- Exact recommended fixes.
+
+## E. Architecture Compliance Report
+
+Provide:
+- Finalized architecture reference found in project documentation.
+- Actual implementation.
+- Architecture conflicts.
+- Unnecessary/unused code candidates.
+- Duplicate/legacy implementations.
+- Mock/test code risks.
+- Dependency cleanup candidates.
+- Security/configuration risks.
+
+For each candidate provide evidence and explain why it may be unnecessary.
+
+**Do not delete or edit anything.**
+
+## F. External Dependency and Cost Report
+
+List each third-party service, its purpose, current configuration status, and potential cost/approval requirement.
+
+## G. Testing and Production Readiness
+
+Report:
+- Tests already present.
+- Tests executed safely.
+- Tests not executed.
+- Production blockers.
+- Required manual account/configuration checks.
+- Backup and restore readiness.
+- Deployment readiness.
+
+## H. Prioritized Execution Roadmap
+
+Create a practical implementation roadmap in this order:
+
+1. Critical security and data integrity issues.
+2. Missing core e-commerce functionality.
+3. Missing quotation deliverables.
+4. SEO implementation and indexing readiness.
+5. Payment and external integrations.
+6. AI and automation.
+7. Backup, monitoring and recovery.
+8. Performance, accessibility and final QA.
+9. Production launch and handover.
+
+For each task include:
+- Task ID.
+- Feature/module.
+- Required work.
+- Dependencies.
+- Priority.
+- Acceptance criteria.
+- Recommended test.
+
+Separate code changes from external account/configuration work.
+
+## I. Business Decisions Required
+
+List questions that cannot be answered by source code alone.
+
+Do not silently assume a business rule.
+
+## J. Final Conclusion
+
+Answer clearly:
+
+1. Is the project feature-complete against the quotation?
+2. Which promised features are still missing?
+3. Which features are present but not production-ready?
+4. What are the most serious risks?
+5. What must be done before client handover?
+6. What is the recommended implementation order?
+
+---
+
+# FINAL INSTRUCTION
+
+Be strict, objective, and evidence-driven.
+
+Do not give a generic project summary.
+
+Do not claim that a feature works unless the implementation and its relevant integration can be verified.
+
+Do not confuse:
+- UI existence with working functionality.
+- Code existence with production readiness.
+- Local development behavior with deployed production behavior.
+- Database fields with complete business workflows.
+- Tracking code with verified tracking events.
+- Backup documentation with tested recovery.
+- AI prompt/UI with a functioning AI integration.
+
+The final output must be detailed enough that an independent senior developer can use it to plan the remaining implementation work without needing to repeat the entire audit.
+
+**Do not make any code changes. Return the complete audit report only.**

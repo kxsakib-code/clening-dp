@@ -1,0 +1,6 @@
+{
+  "name": "DP Fashion",
+  "description": "DP Fashion retail fashion storefront for Pakistani-inspired Unstitched Three Piece collections, direct from our garment factory in Bangladesh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
