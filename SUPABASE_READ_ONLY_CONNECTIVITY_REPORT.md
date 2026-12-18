@@ -1,73 +1,86 @@
-# DP Fashion — Supabase Read-Only Inspection Connectivity Report
+# DP Fashion — Supabase Read-Only Connectivity Remediation Report
 
-## 1. Connectivity Verdict
+## 1. Connection Result & Runtime Inspection
 
-**Status: NOT VERIFIED / BLOCKED (Pending Owner Credential Configuration)**
+**Status: BLOCKED (Awaiting Owner-Side Credential Provisioning)**
 
-Direct database and REST API connectivity to the target fresh Supabase project (`clnzmkavnykfqzsrypkz`) cannot currently be established because no database password, direct connection string (`DATABASE_URL`), or Supabase REST keys for `clnzmkavnykfqzsrypkz` are present in the AI Studio runtime environment variables or repository configuration files.
+Inspection of the AI Studio server runtime environment (`process.env`) confirms that **no direct PostgreSQL connection string (`DATABASE_URL` or `POSTGRES_URL`)** is currently configured for the target fresh Supabase project (`clnzmkavnykfqzsrypkz`). 
 
-Per project security mandates, secrets are strictly excluded from git and frontend code.
-
----
-
-## 2. Verified Project Identity
-
-- **Target Fresh Supabase Project Reference:** `clnzmkavnykfqzsrypkz`
-- **Supabase API Endpoint (Expected):** `https://clnzmkavnykfqzsrypkz.supabase.co`
-- **Direct Database Host (Expected):** `db.clnzmkavnykfqzsrypkz.supabase.co`
-- **Prohibited Legacy Project:** `tyeebvrgypbjcuivyezz` (Strictly isolated and excluded from all operations).
+Per security policy:
+- No database credentials have been invented or hardcoded.
+- `SUPABASE_SERVICE_ROLE_KEY` is not used as a substitute for a read-only database connection.
+- Legacy project `tyeebvrgypbjcuivyezz` is strictly excluded and never referenced.
 
 ---
 
-## 3. Connection Architecture
+## 2. Dedicated Read-Only Inspection Role Architecture
 
-To establish verifiable read-only inspection without risking schema mutation or unauthorized writes, the architecture requires:
+To satisfy strict least-privilege compliance (Option A / Architecture v1.4), direct inspection must be performed via a dedicated PostgreSQL read-only role rather than the superuser `postgres` account.
 
-1. **Direct Read-Only PostgreSQL Connection (Preferred for Schema Audit):**
-   - Protocol: PostgreSQL over TLS (Port 5432 or Supabase Connection Pooler port 6543).
-   - Host: `db.clnzmkavnykfqzsrypkz.supabase.co` (or designated pooler host).
-   - Role: Dedicated read-only role (or temporary inspection audit role) connecting with `sslmode=require`.
-2. **REST API Metadata Inspection (Fallback):**
-   - Protocol: HTTPS GET via PostgREST metadata endpoint (`https://clnzmkavnykfqzsrypkz.supabase.co/rest/v1/`).
-   - Authentication: Server-side `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_ANON_KEY` bound securely in runtime environment secrets.
+### Owner-Side SQL Setup (To be executed in Supabase SQL Editor for `clnzmkavnykfqzsrypkz`):
 
----
+```sql
+-- 1. Create a dedicated read-only inspection auditor role
+CREATE ROLE dp_auditor WITH LOGIN PASSWORD 'SECURE_AUDITOR_PASSWORD_HERE';
 
-## 4. Credential Configuration Requirements
+-- 2. Grant connection rights to the database
+GRANT CONNECT ON DATABASE postgres TO dp_auditor;
 
-To unblock read-only inspection safely, the project owner must configure the following environment variables in the server runtime (never in git repository files or frontend `.env`):
+-- 3. Grant schema usage
+GRANT USAGE ON SCHEMA public TO dp_auditor;
 
-- `SUPABASE_URL=https://clnzmkavnykfqzsrypkz.supabase.co`
-- `SUPABASE_SERVICE_ROLE_KEY=<SUPABASE_SERVICE_ROLE_KEY_FOR_CLNZMKAVNYKFQZSRYPKZ>`
-- `DATABASE_URL=postgresql://postgres.clnzmkavnykfqzsrypkz:[PASSWORD]@db.clnzmkavnykfqzsrypkz.supabase.co:5432/postgres` (or direct pooled connection string).
+-- 4. Grant SELECT on all existing and future tables in public schema
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO dp_auditor;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO dp_auditor;
 
-*Security Note:* No passwords or service keys are stored in this repository.
-
----
-
-## 5. Read-Only Enforcement Evidence
-
-- **Database Execution:** Prohibited and unexecuted. Zero SQL statements have been run against `clnzmkavnykfqzsrypkz`.
-- **Legacy Isolation:** Verified that no references to `tyeebvrgypbjcuivyezz` are active or utilized in current connection logic.
-- **Runtime Sandbox:** AI Studio container environment restricts outbound database connections unless valid secrets are provided by the owner.
+-- 5. Grant SELECT on routines/functions metadata (if required)
+GRANT USAGE ON SCHEMA information_schema, pg_catalog TO dp_auditor;
+GRANT SELECT ON ALL TABLES IN SCHEMA information_schema TO dp_auditor;
+```
 
 ---
 
-## 6. Database Inventory
+## 3. Read-Only Enforcement Verification Plan
 
-- **Current State:** Uninitialized / Empty fresh project (`clnzmkavnykfqzsrypkz`).
-- **Tables/Schemas:** Not yet provisioned (pending authorized execution of Loop 1 and Loop 2 migrations when owner approval is granted).
+Once `DATABASE_URL` is configured in the server environment using the `dp_auditor` role:
+
+1. **Verify Effective Role:**
+   ```sql
+   SELECT current_user, current_database(), inet_server_addr();
+   ```
+2. **Verify Privilege Limitations (Negative Test):**
+   ```sql
+   -- Must fail with permission denied (read-only enforcement)
+   CREATE TABLE public.unauthorized_test (id int);
+   DROP TABLE public.unauthorized_test;
+   ```
+3. **Inspect Catalog Metadata:**
+   - Schemas, tables, columns, constraints, foreign keys, indexes, extensions, functions, triggers, and RLS policies via `pg_catalog` and `information_schema`.
 
 ---
 
-## 7. Remaining Blockers
+## 4. Exact Owner-Side Configuration Instructions
 
-1. **Missing Runtime Secrets:** Environment secrets for `clnzmkavnykfqzsrypkz` (REST URL and Database Connection URL) are not currently provisioned in the AI Studio execution environment.
-2. **Owner Authorization:** Formal owner execution approval is required before running any database connection or executing SQL migrations.
+To enable direct read-only inspection connectivity in AI Studio:
+
+1. Open the Supabase Dashboard for project `clnzmkavnykfqzsrypkz`.
+2. Navigate to **SQL Editor** and execute the role creation script above.
+3. Retrieve the direct connection string or session pooler string:
+   - Host: `db.clnzmkavnykfqzsrypkz.supabase.co` (or Supabase session pooler host).
+   - Port: `5432` (Direct) or `6543` (Pooler).
+   - User: `dp_auditor`
+   - Password: [The secure password assigned above]
+4. Provide the resulting connection string as the server environment secret `DATABASE_URL` (or configure via AI Studio runtime settings).
 
 ---
 
-## 8. Recommended Next Step
+## 5. Remaining Blockers
 
-1. The project owner provides the secure connection string or API keys for `clnzmkavnykfqzsrypkz` via secure environment configuration.
-2. Upon provisioning, run a read-only schema introspection query (or apply approved migrations `001` and `002` under explicit owner authorization).
+- Awaiting execution of the read-only role setup script in the Supabase Dashboard for `clnzmkavnykfqzsrypkz`.
+- Awaiting provisioning of the `DATABASE_URL` environment secret in the server runtime.
+
+---
+
+## 6. Recommended Next Step
+
+The project owner provisions the `dp_auditor` role in Supabase (`clnzmkavnykfqzsrypkz`) and sets `DATABASE_URL` in the server environment. Once provided, the AI Studio runtime will connect under strict read-only privileges to extract the catalog inventory.
