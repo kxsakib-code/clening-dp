@@ -49,7 +49,7 @@ import {
   type ProductVariant,
   type PromoCode,
 } from '../src/lib/commerce';
-import { DEFAULT_CATEGORIES, DEFAULT_PRODUCTS, DEFAULT_PROMO_CODES, DEFAULT_PROMO_PAGES } from '../src/lib/defaultSeed';
+import { DEFAULT_CATEGORIES, DEFAULT_CMS, DEFAULT_PRODUCTS, DEFAULT_PROMO_CODES, DEFAULT_PROMO_PAGES, DEFAULT_TRACKING } from '../src/lib/defaultSeed';
 import {
   parseOriginAllowlist,
   resolveCanonicalAppOrigin,
@@ -143,11 +143,111 @@ function mapSupabasePromoRow(row: Record<string, unknown>): PromoCode {
   };
 }
 
+function isMissingSchemaError(message?: string): boolean {
+  const text = (message || '').toLowerCase();
+  return (
+    text.includes('pgrst205') ||
+    text.includes('42p01') ||
+    text.includes('could not find the table') ||
+    text.includes('does not exist') ||
+    /failed \(404\)|http 404/i.test(text)
+  );
+}
+
+function buildPreviewStorefrontPayload(): Record<string, unknown> {
+  return {
+    configured: true,
+    previewFallback: true,
+    categories: DEFAULT_CATEGORIES.map((c) => ({
+      id: c.id,
+      slug: c.slug,
+      parent_id: c.parentId ?? null,
+      level: typeof c.level === 'number' ? c.level : c.parentId ? 1 : 0,
+      name_bn: c.nameBn,
+      name_en: c.nameEn,
+      description_bn: c.descriptionBn || '',
+      description_en: c.descriptionEn || '',
+      image_url: c.imageUrl || null,
+      sort_order: c.sortOrder,
+      is_active: c.isActive !== false,
+      is_core: Boolean(c.isCore),
+    })),
+    products: DEFAULT_PRODUCTS.map((p) => ({
+      id: p.id,
+      category_id: p.categoryId,
+      subcategory_id: p.subcategoryId ?? null,
+      slug: p.slug,
+      title_bn: p.titleBn,
+      title_en: p.titleEn,
+      subtitle_bn: p.subtitleBn || '',
+      subtitle_en: p.subtitleEn || '',
+      description_bn: p.descriptionBn || '',
+      description_en: p.descriptionEn || '',
+      seo_title: p.seoTitle || '',
+      seo_description: p.seoDescription || '',
+      tags: p.tags || [],
+      sizes: p.sizes || null,
+      colors: p.colors || null,
+      color_options: p.colorOptions || null,
+      sku: p.sku,
+      price_bdt: p.priceBDT,
+      compare_at_price_bdt: p.compareAtPriceBDT ?? null,
+      images: p.images || [],
+      promo_video_url: p.promoVideoUrl ?? null,
+      variants: p.variants || [],
+      featured: p.featured !== false,
+      is_active: p.isActive !== false,
+      created_at: p.createdAt ?? null,
+    })),
+    productStock: DEFAULT_PRODUCTS.flatMap((p) =>
+      (p.variants || []).map((v) => ({
+        product_id: p.id,
+        variant_id: v.id,
+        stock: v.stock,
+      }))
+    ),
+    promoPages: DEFAULT_PROMO_PAGES.map((pr) => ({
+      id: pr.id,
+      slug: pr.slug,
+      title_bn: pr.titleBn,
+      title_en: pr.titleEn,
+      eyebrow_bn: pr.eyebrowBn,
+      eyebrow_en: pr.eyebrowEn,
+      subtitle_bn: pr.subtitleBn,
+      subtitle_en: pr.subtitleEn,
+      product_id: pr.productId,
+      offer_price_bdt: pr.offerPriceBDT,
+      benefits_bn: pr.benefitsBn,
+      benefits_en: pr.benefitsEn,
+      hero_image_url: pr.heroImageUrl,
+      promo_video_caption_bn: pr.promoVideoCaptionBn,
+      promo_video_caption_en: pr.promoVideoCaptionEn,
+      is_published: pr.isPublished !== false,
+    })),
+    siteSettings: {
+      cms: DEFAULT_CMS,
+      tracking: DEFAULT_TRACKING,
+      agentBEnabled: true,
+    },
+    cachedAt: new Date().toISOString(),
+  };
+}
+
 async function handleStorefrontGet(
+  request: Request,
   env: WorkerEnv,
   ctx?: { waitUntil?: (p: Promise<unknown>) => void }
 ): Promise<Response> {
+  const reqHost = resolveRequestMockHostname(request, env);
+  const allowMock = isMockFallbackAllowed(env, reqHost);
+
   if (!env.SUPABASE_URL || (!env.SUPABASE_ANON_KEY && !env.SUPABASE_SERVICE_ROLE_KEY)) {
+    if (allowMock) {
+      return Response.json(buildPreviewStorefrontPayload(), {
+        status: 200,
+        headers: NO_STORE_HEADERS,
+      });
+    }
     return Response.json(
       { configured: false, error: 'Supabase storefront credentials are not configured.' },
       { status: 503, headers: NO_STORE_HEADERS }
@@ -196,8 +296,15 @@ async function handleStorefrontGet(
       supabaseRestGetOne('site_settings', 'key=eq.public', env),
     ]);
   } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'unknown';
+    if (allowMock && isMissingSchemaError(errMsg)) {
+      return Response.json(buildPreviewStorefrontPayload(), {
+        status: 200,
+        headers: NO_STORE_HEADERS,
+      });
+    }
     logWorkerEvent('error', 'storefront_supabase_unavailable', {
-      error: err instanceof Error ? err.message : 'unknown',
+      error: errMsg,
     });
     return Response.json(
       { configured: false, error: 'Storefront database is temporarily unavailable.' },
@@ -1190,6 +1297,15 @@ async function handleAnalyticsTrack(request: Request, env: WorkerEnv): Promise<R
   }
 
   const createdAt = new Date().toISOString();
+  const reqHost = resolveRequestMockHostname(request, env);
+  const allowMock = isMockFallbackAllowed(env, reqHost);
+
+  const pushAnalyticsBuffer = () => {
+    workerAnalyticsBuffer.push({ visitorId, sessionId, eventType, path, createdAt });
+    if (workerAnalyticsBuffer.length > 1000) {
+      workerAnalyticsBuffer.splice(0, workerAnalyticsBuffer.length - 1000);
+    }
+  };
 
   if (env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY) {
     const id =
@@ -1210,16 +1326,17 @@ async function handleAnalyticsTrack(request: Request, env: WorkerEnv): Promise<R
         created_at: createdAt,
       },
       env,
-    }).catch(() => ({ ok: false }));
+    }).catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : 'network' }));
 
     if (!res.ok) {
-      logWorkerEvent('warn', 'analytics_persist_failed', { eventType, path });
+      if (allowMock && isMissingSchemaError(res.error)) {
+        pushAnalyticsBuffer();
+      } else {
+        logWorkerEvent('warn', 'analytics_persist_failed', { eventType, path });
+      }
     }
-  } else if (isMockFallbackAllowed(env, resolveRequestMockHostname(request, env))) {
-    workerAnalyticsBuffer.push({ visitorId, sessionId, eventType, path, createdAt });
-    if (workerAnalyticsBuffer.length > 1000) {
-      workerAnalyticsBuffer.splice(0, workerAnalyticsBuffer.length - 1000);
-    }
+  } else if (allowMock) {
+    pushAnalyticsBuffer();
   }
 
   return Response.json({ ok: true });
@@ -1557,7 +1674,7 @@ export async function handleWorkerRequest(
   }
 
   if (url.pathname === '/api/storefront' && request.method === 'GET') {
-    return attachCors(await handleStorefrontGet(env, ctx), cors);
+    return attachCors(await handleStorefrontGet(request, env, ctx), cors);
   }
 
   if (url.pathname === '/api/storefront/purge' && request.method === 'POST') {

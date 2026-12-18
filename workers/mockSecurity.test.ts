@@ -479,3 +479,138 @@ test('Worker routes /api/*, /robots.txt, and /sitemap.xml internally and delegat
   assert.equal(unknownApiJson.error, 'Worker route not found.');
 });
 
+test('Storefront and analytics fall back cleanly on PGRST205 missing schema in approved dev/preview while production stays fail-closed', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalConsoleError = console.error;
+  const originalConsoleWarn = console.warn;
+
+  const loggedErrors: string[] = [];
+  const loggedWarns: string[] = [];
+
+  console.error = ((...args: unknown[]) => {
+    loggedErrors.push(args.map((a) => String(a)).join(' '));
+  }) as typeof console.error;
+  console.warn = ((...args: unknown[]) => {
+    loggedWarns.push(args.map((a) => String(a)).join(' '));
+  }) as typeof console.warn;
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const u = new URL(urlStr);
+    if (u.pathname.startsWith('/rest/v1/product_stock') || u.pathname.startsWith('/rest/v1/site_analytics_events')) {
+      return new Response(
+        JSON.stringify({
+          code: 'PGRST205',
+          details: null,
+          hint: null,
+          message: `Could not find the table 'public.${u.pathname.split('/').pop()}' in the schema cache`,
+        }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.pathname.startsWith('/rest/v1/')) {
+      return Response.json([]);
+    }
+    return new Response('Not Found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const previewEnv: WorkerEnv = {
+      ENVIRONMENT: 'development',
+      ENABLE_MOCK_FALLBACK: 'true',
+      SUPABASE_URL: 'https://sim.supabase.co',
+      SUPABASE_ANON_KEY: 'anon-key',
+      SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+      RATE_LIMITER: { limit: async () => ({ success: true }) },
+    };
+
+    const prodEnv = makeProdEnv();
+
+    // 1. Approved preview host handles PGRST205 on /api/storefront gracefully with snake_case catalog & zero error logs
+    loggedErrors.length = 0;
+    const previewStorefrontRes = await handleWorkerRequest(
+      new Request('https://ais-dev-preview.us-central1.run.app/api/storefront'),
+      previewEnv
+    );
+    assert.equal(previewStorefrontRes.status, 200);
+    assert.equal(previewStorefrontRes.headers.get('Cache-Control'), 'private, no-store');
+    const previewStorefrontBody = (await previewStorefrontRes.json()) as {
+      configured?: boolean;
+      previewFallback?: boolean;
+      categories?: Array<{ id?: string; name_en?: string }>;
+      products?: Array<{ id?: string; title_en?: string }>;
+      productStock?: Array<{ product_id?: string; variant_id?: string; stock?: number }>;
+    };
+    assert.equal(previewStorefrontBody.configured, true);
+    assert.equal(previewStorefrontBody.previewFallback, true);
+    assert.ok((previewStorefrontBody.categories?.length ?? 0) > 0);
+    assert.ok(Boolean(previewStorefrontBody.categories?.[0]?.name_en));
+    assert.ok((previewStorefrontBody.products?.length ?? 0) > 0);
+    assert.ok(Boolean(previewStorefrontBody.products?.[0]?.title_en));
+    assert.ok((previewStorefrontBody.productStock?.length ?? 0) > 0);
+    assert.equal(
+      loggedErrors.some((msg) => msg.includes('storefront_supabase_unavailable')),
+      false
+    );
+
+    // 2. Production host STILL fails closed with 503 on PGRST205 and logs storefront_supabase_unavailable
+    loggedErrors.length = 0;
+    const prodStorefrontRes = await handleWorkerRequest(
+      new Request('https://dpstudio.com/api/storefront'),
+      prodEnv
+    );
+    assert.equal(prodStorefrontRes.status, 503);
+    assert.equal(
+      loggedErrors.some((msg) => msg.includes('storefront_supabase_unavailable')),
+      true
+    );
+
+    // 3. Approved preview host handles PGRST205 on /api/analytics/track without logging analytics_persist_failed
+    loggedWarns.length = 0;
+    const previewAnalyticsRes = await handleWorkerRequest(
+      new Request('https://ais-dev-preview.us-central1.run.app/api/analytics/track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          visitorId: 'vis-test-1',
+          sessionId: 'ses-test-1',
+          eventType: 'page_view',
+          path: '/',
+        }),
+      }),
+      previewEnv
+    );
+    assert.equal(previewAnalyticsRes.status, 200);
+    assert.equal(
+      loggedWarns.some((msg) => msg.includes('analytics_persist_failed')),
+      false
+    );
+
+    // 4. Production host logs analytics_persist_failed when persistence fails
+    loggedWarns.length = 0;
+    const prodAnalyticsRes = await handleWorkerRequest(
+      new Request('https://dpstudio.com/api/analytics/track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          visitorId: 'vis-test-1',
+          sessionId: 'ses-test-1',
+          eventType: 'session_start',
+          path: '/',
+        }),
+      }),
+      prodEnv
+    );
+    assert.equal(prodAnalyticsRes.status, 200);
+    assert.equal(
+      loggedWarns.some((msg) => msg.includes('analytics_persist_failed')),
+      true
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalConsoleError;
+    console.warn = originalConsoleWarn;
+  }
+});
+
+

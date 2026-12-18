@@ -764,11 +764,41 @@ export function subscribePublicStorefront(callbacks: {
     }
   };
 
+  let stockChannel: ReturnType<typeof client.channel> | null = null;
+
+  const ensureStockSubscription = () => {
+    if (disposed || stockChannel) return;
+    // Subscribe ONLY to stock delta updates so catalog churn never triggers 5-table refetch storms
+    stockChannel = client
+      .channel('fuglu-live-stock')
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'product_stock' },
+        (payload) => {
+          const nextRow = payload.new as {
+            product_id?: string;
+            variant_id?: string;
+            stock?: number;
+          } | null;
+          if (
+            nextRow?.product_id &&
+            nextRow?.variant_id &&
+            typeof nextRow.stock === 'number' &&
+            callbacks.onStockDelta
+          ) {
+            callbacks.onStockDelta(nextRow.product_id, nextRow.variant_id, nextRow.stock);
+          }
+        }
+      )
+      .subscribe();
+  };
+
   const loadLiveStorefront = async () => {
     if (disposed) return;
     try {
       const edgeRes = await fetchJsonWithTimeout<{
         configured?: boolean;
+        previewFallback?: boolean;
         categories?: DbCategoryRow[];
         products?: DbProductRow[];
         productStock?: Array<{ product_id?: string; variant_id?: string; stock?: number }>;
@@ -784,6 +814,9 @@ export function subscribePublicStorefront(callbacks: {
           promoPages: edgeRes.data.promoPages || [],
           siteValue: edgeRes.data.siteSettings || null,
         });
+        if (!edgeRes.data.previewFallback) {
+          ensureStockSubscription();
+        }
         return;
       }
 
@@ -799,6 +832,10 @@ export function subscribePublicStorefront(callbacks: {
         client.from('site_settings').select('value').eq('key', 'public').maybeSingle(),
       ]);
 
+      const stockErrCode = (stockRes.error as { code?: string } | null)?.code;
+      const missingPreviewSchema =
+        isLocalMockModeEnabled() && (stockErrCode === 'PGRST205' || stockErrCode === '42P01');
+
       applyStorefrontRows({
         categories: (catsRes.data || []) as DbCategoryRow[],
         products: (prodsRes.data || []) as DbProductRow[],
@@ -810,6 +847,10 @@ export function subscribePublicStorefront(callbacks: {
         promoPages: (promosRes.data || []) as DbPromoRow[],
         siteValue: ((siteRes.data as { value?: Record<string, unknown> } | null)?.value) || null,
       });
+
+      if (!missingPreviewSchema) {
+        ensureStockSubscription();
+      }
     } catch (err) {
       reportClientError(
         err instanceof Error ? err.message : 'Storefront catalog load failed',
@@ -820,33 +861,12 @@ export function subscribePublicStorefront(callbacks: {
 
   void loadLiveStorefront();
 
-  // Subscribe ONLY to stock delta updates so catalog churn never triggers 5-table refetch storms
-  const stockChannel = client
-    .channel('fuglu-live-stock')
-    .on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'product_stock' },
-      (payload) => {
-        const nextRow = payload.new as {
-          product_id?: string;
-          variant_id?: string;
-          stock?: number;
-        } | null;
-        if (
-          nextRow?.product_id &&
-          nextRow?.variant_id &&
-          typeof nextRow.stock === 'number' &&
-          callbacks.onStockDelta
-        ) {
-          callbacks.onStockDelta(nextRow.product_id, nextRow.variant_id, nextRow.stock);
-        }
-      }
-    )
-    .subscribe();
-
   unsubs.push(() => {
     disposed = true;
-    void client.removeChannel(stockChannel);
+    if (stockChannel) {
+      void client.removeChannel(stockChannel);
+      stockChannel = null;
+    }
   });
 
   return () => unsubs.forEach((u) => u());
